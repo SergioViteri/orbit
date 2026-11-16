@@ -832,6 +832,45 @@ async fn search_folds_diacritics_matches_prefixes_and_ranks_titles_first() {
     assert_eq!(result_ids(&results), [id_of(&cafe)]);
 }
 
+// Zacatrus patch (sistemas/orbit-parches in the Orquestador repo): FTS5 bm25 normalizes by the
+// length of the whole row, so a long body buried a page whose title is the query.
+#[tokio::test]
+async fn search_puts_pages_whose_title_has_every_word_first_even_with_a_long_body() {
+    let fixture = Fixture::new().await;
+    let book = fixture.create(json!({"title": "Libro de soporte"})).await;
+    fixture
+        .set_text(&book, &format!("{} fin", "relleno ".repeat(15_000)))
+        .await;
+    let plan = fixture.create(json!({"title": "Plan de Soporte IA"})).await;
+    fixture
+        .set_text(&plan, &format!("{} fin", "relleno ".repeat(15_000)))
+        .await;
+    let mut short = Vec::new();
+    for index in 0..10 {
+        let page = fixture
+            .create(json!({"title": format!("Nota {index}")}))
+            .await;
+        fixture
+            .set_text(&page, "plan de libro de soporte, soporte y más soporte. fin")
+            .await;
+        short.push(page);
+    }
+
+    let (_, results) = fixture.search(&encode("Libro de soporte")).await;
+    let ids = result_ids(&results);
+    assert_eq!(ids.len(), 11, "{results}");
+    assert_eq!(ids[0], id_of(&book), "{results}");
+    let (_, results) = fixture.search(&encode("plan soporte")).await;
+    let ids = result_ids(&results);
+    assert_eq!(ids.len(), 11, "{results}");
+    assert_eq!(ids[0], id_of(&plan), "{results}");
+    // With a word missing from every title, BM25 alone decides: the short pages go first.
+    let (_, results) = fixture.search(&encode("soporte fin")).await;
+    let ids = result_ids(&results);
+    assert_eq!(ids.len(), 12, "{results}");
+    assert!(short.iter().any(|page| ids[0] == id_of(page)), "{results}");
+}
+
 #[tokio::test]
 async fn search_only_returns_live_pages_the_caller_can_see() {
     let fixture = Fixture::new().await;
