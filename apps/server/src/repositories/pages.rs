@@ -2146,8 +2146,9 @@ impl PageRepository {
 
     /// Full-text search (FTS5, migrations 0027 and 0083) over the titles, body text and property
     /// values of live pages the caller can see. Every word must match (the last one as a prefix);
-    /// case and diacritics are ignored. Ranked by BM25 with title matches weighted 10x and
-    /// property values 2x body matches.
+    /// case and diacritics are ignored. Pages whose title holds every word come first (Zacatrus
+    /// patch: BM25 normalizes by the length of the whole row, so a long body buried them); then
+    /// ranked by BM25 with title matches weighted 10x and property values 2x body matches.
     pub async fn search_pages(
         &self,
         workspace_id: Id,
@@ -2184,7 +2185,8 @@ impl PageRepository {
                  LEFT JOIN pages AS parent ON parent.id = pages.parent_id AND parent.kind = 'database' \
                  WHERE page_search.search_vector @@ q.query \
                  AND pages.workspace_id = $3 AND pages.deleted_at IS NULL AND {visible} AND {NOT_TEMPLATE} \
-                 ORDER BY ts_rank('{{0, 0.2, 0.1, 1}}', page_search.search_vector, q.query) DESC, \
+                 ORDER BY (ts_filter(page_search.search_vector, '{{a}}') @@ q.query) DESC, \
+                 ts_rank('{{0, 0.2, 0.1, 1}}', page_search.search_vector, q.query) DESC, \
                  pages.updated_at DESC, pages.id DESC LIMIT $5",
                 visible = visible(4)
             )
@@ -2202,7 +2204,9 @@ impl PageRepository {
              LEFT JOIN pages AS parent ON parent.id = pages.parent_id AND parent.kind = 'database' \
              WHERE page_search MATCH $2 AND pages.workspace_id = $3 AND pages.deleted_at IS NULL \
              AND {visible} AND {NOT_TEMPLATE} \
-             ORDER BY bm25(page_search, 10.0, 1.0, 2.0), pages.updated_at DESC, pages.id DESC LIMIT $5",
+             ORDER BY (page_search.rowid IN (SELECT rowid FROM page_search \
+             WHERE page_search MATCH 'title : (' || $2 || ')')) DESC, \
+             bm25(page_search, 10.0, 1.0, 2.0), pages.updated_at DESC, pages.id DESC LIMIT $5",
                 visible = visible(4)
             )
         };
