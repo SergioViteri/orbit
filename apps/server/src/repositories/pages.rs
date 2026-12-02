@@ -1962,11 +1962,11 @@ impl PageRepository {
         now: TimestampMillis,
     ) -> Result<PageTrashEmptied, PageError> {
         let actor = require_access(self.database.pool(), workspace_id, actor_id).await?;
-        let roots = sqlx::query_scalar::<_, String>(
+        let roots = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(format!(
             "SELECT id FROM pages WHERE workspace_id = $1 AND deleted_at IS NOT NULL \
-             AND trashed_with = id AND (owner_id = $2 OR ($3 = 1 AND teamspace_id IS NOT NULL)) \
-             ORDER BY deleted_at, id",
-        )
+             AND trashed_with = id AND (owner_id = $2 OR ($3 = 1 AND teamspace_id IS NOT NULL AND {})) \
+             ORDER BY deleted_at, id", super::zaca_teamspaces::sees_teamspace_sql("pages.teamspace_id", "pages.workspace_id", "$2")
+        )))
         .bind(workspace_id.to_string())
         .bind(actor_id.to_string())
         .bind(i64::from(actor.can_purge_page(false)))
@@ -2836,11 +2836,11 @@ async fn check_purgeable(
     let actor = require_access_tx(tx, workspace_id, actor_id).await?;
     match request {
         PurgeRequest::Trash => {
-            let found: i64 = sqlx::query_scalar(
+            let found: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                 "SELECT COUNT(*) FROM pages WHERE id = $1 AND workspace_id = $2 \
                  AND deleted_at IS NOT NULL AND trashed_with = id \
-                 AND (owner_id = $3 OR ($4 = 1 AND teamspace_id IS NOT NULL))",
-            )
+                 AND (owner_id = $3 OR ($4 = 1 AND teamspace_id IS NOT NULL AND {}))", super::zaca_teamspaces::sees_teamspace_sql("pages.teamspace_id", "pages.workspace_id", "$3")
+            )))
             .bind(root.to_string())
             .bind(workspace_id.to_string())
             .bind(actor_id.to_string())

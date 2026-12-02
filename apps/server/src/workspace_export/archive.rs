@@ -488,11 +488,12 @@ async fn structure(
 ) -> Result<(Vec<Value>, Vec<Value>, Vec<Value>), ExportError> {
     let pool = source.database.pool();
     let workspace = source.workspace_id.to_string();
-    let teamspaces: Vec<Value> = sqlx::query(
-        "SELECT id, name, icon, created_at FROM teamspaces WHERE workspace_id = $1 \
-         ORDER BY position, id",
-    )
+    let teamspaces: Vec<Value> = sqlx::query(sqlx::AssertSqlSafe(format!(
+        "SELECT id, name, icon, created_at FROM teamspaces WHERE workspace_id = $1 AND {} \
+         ORDER BY position, id", crate::repositories::zaca_teamspaces::sees_teamspace_sql("teamspaces.id", "teamspaces.workspace_id", "$2")
+    )))
     .bind(&workspace)
+    .bind(source.actor_id.to_string())
     .fetch_all(pool)
     .await?
     .into_iter()

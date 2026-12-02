@@ -1953,14 +1953,14 @@ impl ObsidianImportService {
         } else {
             None
         };
-        let root_page_ids = sqlx::query_scalar::<_, String>(
+        let root_page_ids = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(format!(
             "SELECT items.page_id FROM obsidian_import_items AS items \
              JOIN pages ON pages.id = items.page_id \
              WHERE items.import_id = $1 AND items.parent_path IS NULL \
              AND items.status IN ('created', 'done') AND pages.workspace_id = $2 \
-             AND pages.deleted_at IS NULL AND (pages.teamspace_id IS NOT NULL OR pages.owner_id = $3) \
-             ORDER BY items.position",
-        )
+             AND pages.deleted_at IS NULL AND {} \
+             ORDER BY items.position", crate::repositories::zaca_teamspaces::visible_pages_sql("$3")
+        )))
         .bind(import_id.to_string())
         .bind(workspace_id.to_string())
         .bind(user_id.to_string())

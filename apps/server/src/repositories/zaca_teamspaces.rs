@@ -57,6 +57,15 @@ pub(crate) fn visible_pages_sql(user_sql: &str) -> String {
     )
 }
 
+/// A page (table alias `alias`) in a teamspace the user sees; never NULL. It is what upstream
+/// calls an open place (`owner_id IS NULL`) in the storage panel's list of largest files.
+pub(crate) fn page_in_open_place_sql(alias: &str, user_sql: &str) -> String {
+    format!(
+        "({alias}.owner_id IS NULL AND {alias}.teamspace_id IS NOT NULL AND {})",
+        sees_teamspace_sql(&format!("{alias}.teamspace_id"), &format!("{alias}.workspace_id"), user_sql)
+    )
+}
+
 /// Whether the teamspace exists in the workspace and `user_id` sees it.
 pub(crate) async fn teamspace_usable(
     tx: &mut Transaction<'_, Any>,

@@ -838,3 +838,55 @@ fn example(document: &Value, schema: &Value, name: &str, ids: &BTreeMap<&'static
         _ => json!({}),
     }
 }
+
+/// A member given admin-like permissions through a custom role (`pages.purge`, `workspace.update`)
+/// still does not reach a private teamspace: emptying the trash leaves its pages, and the storage
+/// panel's list of largest files hides their names.
+#[tokio::test]
+async fn a_custom_role_does_not_reach_the_private_trash_or_its_file_names() {
+    let root = TempDir::new().unwrap();
+    let w = World::new(&root).await;
+    let owner = w.users.owner.clone();
+
+    let (status, role) = w.api(&owner, "POST", "/roles", Some(json!({"name": "Limpieza", "permissions": ["pages.purge", "workspace.update"]}))).await;
+    assert_eq!(status, 201, "{role}");
+    let (status, members) = w.api(&owner, "GET", "/members", None).await;
+    assert_eq!(status, 200, "{members}");
+    let bob = members["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|m| m["user_id"] == w.bob_id.to_string() || m["user"]["id"] == w.bob_id.to_string())
+        .expect("Bob's membership")
+        .clone();
+    let (status, body) = w
+        .api(&owner, "PUT", &format!("/members/{}/custom-role", bob["id"].as_str().unwrap()), Some(json!({"role_id": role["id"], "expected_version": bob["version"]})))
+        .await;
+    assert!(status == 200 || status == 204, "{status} {body}");
+
+    // The file of the private page is the largest (the only) one, and the panel lists it as private.
+    let (status, storage) = w.text(&w.bob, "GET", "/storage?files=50").await;
+    assert_eq!(status, 200, "{storage}");
+    assert!(!storage.contains(MARK), "the storage panel named a private file: {storage}");
+    let (status, storage) = w.text(&w.users.owner, "GET", "/storage?files=50").await;
+    assert_eq!(status, 200, "{storage}");
+    assert!(storage.contains(MARK), "the owner sees the file name: {storage}");
+
+    // Emptying the trash purges nothing Bob does not see; Alice's trashed page is still there.
+    let (status, emptied) = w.api(&w.bob, "POST", "/pages/trash/empty", None).await;
+    assert_eq!(status, 200, "{emptied}");
+    assert_eq!(emptied["purged"], 0, "{emptied}");
+    let (status, body) = w.text(&w.alice, "GET", &format!("/pages/trash/{}", w.trashed_id)).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(MARK));
+    // Purging it by id answers like a page Bob does not see.
+    let (status, body) = w.api(&w.bob, "DELETE", &format!("/pages/{}/permanent?expected_version=1", w.trashed_id), None).await;
+    assert_eq!(status, 404, "{body}");
+    let (status, _) = w.text(&w.alice, "GET", &format!("/pages/trash/{}", w.trashed_id)).await;
+    assert_eq!(status, 200);
+    // The owner, who sees it and may purge, empties the trash and it goes.
+    let (status, emptied) = w.api(&w.users.owner, "POST", "/pages/trash/empty", None).await;
+    assert_eq!(status, 200, "{emptied}");
+    assert_eq!(emptied["purged"], 1, "{emptied}");
+    w.server.stop().await;
+}
