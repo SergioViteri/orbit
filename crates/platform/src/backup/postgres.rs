@@ -159,6 +159,7 @@ pub(super) async fn restore(
             .await
             .map_err(BackupError::Postgres)?;
     }
+    sqlx::raw_sql(sqlx::AssertSqlSafe(crate::db::zaca_schema::ddl(Backend::Postgres))).execute(&mut *transaction).await.map_err(BackupError::Postgres)?;
 
     let schema: BTreeMap<String, TableCopy> = tables(&mut transaction)
         .await?

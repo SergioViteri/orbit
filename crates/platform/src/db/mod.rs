@@ -3,6 +3,7 @@ mod migrate;
 mod row;
 mod test_db;
 mod write_lock;
+pub mod zaca_schema;
 
 use std::any::Any;
 use std::fmt;

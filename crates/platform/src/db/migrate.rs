@@ -234,6 +234,7 @@ impl MigrationRunner {
                     source,
                 })?;
         }
+        super::zaca_schema::ensure(database).await?;
         Ok(())
     }
 }

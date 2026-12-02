@@ -121,6 +121,7 @@ pub(crate) async fn notify_new_mentions(
         {
             continue;
         }
+        if !super::zaca_teamspaces::user_sees_page(tx, page_id, recipient).await? { continue; }
         let Flag(allowed) = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM memberships JOIN users ON users.id = memberships.user_id \
              WHERE memberships.workspace_id = $1 AND memberships.user_id = $2 \

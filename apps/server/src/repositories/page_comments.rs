@@ -741,6 +741,7 @@ async fn can_see(
         if page.owner_id.is_some_and(|owner| owner != *user_id) {
             continue;
         }
+        if !super::zaca_teamspaces::user_sees_page(tx, page.id, *user_id).await? { continue; }
         let Flag(member) = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM memberships JOIN users ON users.id = memberships.user_id \
              WHERE memberships.workspace_id = $1 AND memberships.user_id = $2 AND memberships.role <> 'guest' \

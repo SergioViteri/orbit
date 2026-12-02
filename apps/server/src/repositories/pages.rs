@@ -68,7 +68,7 @@ const SUMMARY_COLUMNS: &str = "pages.id AS id, pages.parent_id AS parent_id, pag
 /// Teamspace pages plus the caller's private pages; binds the caller's user id.
 /// `param` is the placeholder number of that bind in the final query.
 pub(super) fn visible(param: usize) -> String {
-    format!("(pages.teamspace_id IS NOT NULL OR pages.owner_id = ${param})")
+    super::zaca_teamspaces::visible_pages_sql(&format!("${param}"))
 }
 
 /// `SELECT` of the strings in the JSON text array bound at placeholder `param`.
@@ -3119,7 +3119,7 @@ async fn resolve_space(
         return Ok(PageSpace::Private(actor_id));
     }
     if let Some(teamspace_id) = request.teamspace_id {
-        return if teamspace_exists(tx, workspace_id, teamspace_id).await? {
+        return if teamspace_exists(tx, workspace_id, teamspace_id).await? && super::zaca_teamspaces::teamspace_usable(tx, workspace_id, teamspace_id, actor_id).await? {
             Ok(PageSpace::Teamspace(teamspace_id))
         } else {
             Err(PageError::TeamspaceNotFound)

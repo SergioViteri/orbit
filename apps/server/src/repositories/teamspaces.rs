@@ -20,7 +20,7 @@ use super::workspaces::{WorkspaceError, require_permission};
 /// Name of the teamspace every new workspace starts with.
 pub const DEFAULT_TEAMSPACE_NAME: &str = "General";
 const TEAMSPACE_COLUMNS: &str =
-    "id, workspace_id, name, icon, position, version, project_id, created_at, updated_at";
+    "id, workspace_id, name, icon, position, version, project_id, created_at, updated_at, EXISTS(SELECT 1 FROM zaca_teamspace_private WHERE zaca_teamspace_private.teamspace_id = teamspaces.id) AS zaca_private";
 
 #[derive(Clone, Debug, Serialize, ToSchema)]
 #[schema(as = Teamspace)]
@@ -40,6 +40,8 @@ pub struct TeamspaceRecord {
     pub project_id: Option<Id>,
     /// True for the workspace's first teamspace by position; new root pages go there by default.
     pub is_default: bool,
+    /// Zacatrus patch: visible to its members, owners and admins only (ZACA-CHANGES.md).
+    pub private: bool,
     #[schema(value_type = String, format = DateTime)]
     pub created_at: TimestampMillis,
     #[schema(value_type = String, format = DateTime)]
@@ -69,6 +71,8 @@ pub enum TeamspaceError {
     NotEmpty,
     #[error("the last teamspace of a workspace cannot be deleted")]
     LastTeamspace,
+    #[error("the default teamspace cannot be private (Zacatrus patch)")]
+    PrivateDefault,
     #[error("the project does not exist or is not visible")]
     ProjectNotFound,
     #[error("the project already has a teamspace")]
@@ -120,7 +124,8 @@ impl TeamspaceRepository {
     ) -> Result<TeamspaceList, TeamspaceError> {
         require_access(self.database.pool(), workspace_id, actor_id).await?;
         let mut connection = self.database.pool().acquire().await?;
-        ordered_teamspaces(&mut connection, workspace_id).await
+        let list = ordered_teamspaces(&mut connection, workspace_id).await?;
+        super::zaca_teamspaces::retain_visible(&mut connection, list, workspace_id, actor_id).await
     }
 
     /// Appends a teamspace after the last one.
@@ -178,6 +183,7 @@ impl TeamspaceRepository {
             version: 0,
             project_id: None,
             is_default,
+            private: false,
             created_at: now,
             updated_at: now,
         })
@@ -197,6 +203,7 @@ impl TeamspaceRepository {
         let mut tx = self.database.immediate_transaction().await?;
         require_access_tx(&mut tx, workspace_id, actor_id).await?;
         let current = teamspace_in_tx(&mut tx, workspace_id, teamspace_id).await?;
+        super::zaca_teamspaces::require_visible(&mut tx, workspace_id, teamspace_id, actor_id).await?;
         check_version(expected_version, &current)?;
         let name = changes.name.unwrap_or_else(|| current.name.clone());
         let icon = changes.icon.unwrap_or_else(|| current.icon.clone());
@@ -271,6 +278,7 @@ impl TeamspaceRepository {
         let mut tx = self.database.immediate_transaction().await?;
         require_access_tx(&mut tx, workspace_id, actor_id).await?;
         let current = teamspace_in_tx(&mut tx, workspace_id, teamspace_id).await?;
+        super::zaca_teamspaces::require_visible(&mut tx, workspace_id, teamspace_id, actor_id).await?;
         check_version(expected_version, &current)?;
         let mut order = sqlx::query_scalar::<_, String>(
             "SELECT id FROM teamspaces WHERE workspace_id = $1 ORDER BY position, id",
@@ -311,6 +319,7 @@ impl TeamspaceRepository {
                 .await?;
             }
         }
+        super::zaca_teamspaces::refuse_private_default(&mut tx, workspace_id).await?;
         record_mutation(
             &mut tx,
             workspace_id,
@@ -323,6 +332,7 @@ impl TeamspaceRepository {
         )
         .await?;
         let list = ordered_teamspaces(&mut tx, workspace_id).await?;
+        let list = super::zaca_teamspaces::retain_visible(&mut tx, list, workspace_id, actor_id).await?;
         tx.commit().await?;
         Ok(list)
     }
@@ -371,6 +381,7 @@ impl TeamspaceRepository {
         )
         .await?;
         let current = teamspace_in_tx(&mut tx, workspace_id, teamspace_id).await?;
+        super::zaca_teamspaces::require_visible(&mut tx, workspace_id, teamspace_id, actor_id).await?;
         check_version(expected_version, &current)?;
         let (teamspaces, live_pages): (i64, i64) = sqlx::query_as(
             "SELECT (SELECT COUNT(*) FROM teamspaces WHERE workspace_id = $1), \
@@ -397,6 +408,7 @@ impl TeamspaceRepository {
             .bind(workspace_id.to_string())
             .execute(&mut *tx)
             .await?;
+        super::zaca_teamspaces::refuse_private_default(&mut tx, workspace_id).await?;
         record_mutation(
             &mut tx,
             workspace_id,
@@ -531,6 +543,7 @@ fn teamspace_from_row(
             .map(parse_id)
             .transpose()?,
         is_default,
+        private: row.get::<Flag, _>("zaca_private").0,
         created_at: TimestampMillis::from_millis(row.get("created_at")),
         updated_at: TimestampMillis::from_millis(row.get("updated_at")),
     })
