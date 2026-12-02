@@ -103,6 +103,87 @@ Rutas: `GET|PUT /api/v1/workspaces/{ws}/teamspaces/{id}/access` (`{private, memb
 - Los importadores de Notion y Obsidian: su listado de raíces es del propio importador sobre su
   propia importación; no hay fuga hacia otro usuario. Quedan en la lista blanca de la guardia.
 
+## D8. El predicado nunca es NULL (lo encontró el test de fugas)
+
+**Pregunta.** El test de fugas por enumeración abría el socket de coedición de una página privada como
+no miembro… y entraba. Por qué: una página de teamspace tiene `owner_id` NULL, y el socket
+(`collab/socket.rs::check_access`) usa el predicado negado dentro de un `CASE WHEN NOT (…)`. En SQL
+`NOT (NULL OR false)` es NULL, el `WHEN` no se cumple y cae en «permitido». Upstream escribía esa
+comprobación con `IS DISTINCT FROM` justo por esto.
+
+**Elegida.** `visible_pages_sql` se escribe de forma que nunca dé NULL (`teamspace_id IS NULL AND
+owner_id IS NOT NULL AND owner_id = $u`, o `teamspace_id IS NOT NULL AND <ve el teamspace>`, todo con
+EXISTS). Vale en afirmativo y en negativo. Lección para el parche: cualquier predicado nuestro que
+pueda acabar negado tiene que ser trivaluado-seguro.
+
+## D9. Roles personalizados: «owners y admins» es el rol, no el permiso
+
+**Pregunta.** La ficha dice que owners y admins ven todo. Pero upstream deja dar a un `member` casi
+cualquier permiso de admin con un rol personalizado (`pages.purge`, `workspace.update`,
+`workspace.export`…). ¿Ve un teamspace privado quien tenga esos permisos?
+
+**Opciones.** (1) Sí: tratar «permisos de admin» como admin. (2) No: solo el rol `owner`/`admin`
+ve todo; un rol personalizado es un `member` con más botones.
+
+**Elegida: 2.** Es lo que dice la ficha y lo más cerrado. Consecuencia: la revisión encontró cuatro
+sitios donde upstream usa el permiso (no el rol) para enseñar todo lo del workspace, y ahí se
+aplica además el filtro del teamspace: vaciar la papelera (`empty_trash_roots` y la rama Trash de
+`check_purgeable`), la lista de ficheros más grandes del panel de almacenamiento
+(`largest_file_uses`, antes una constante), el export completo (`workspace_export/archive.rs::structure`)
+y las raíces de las importaciones de Notion y Obsidian (`load_view`, que llevaban una copia a mano
+del predicado viejo). Test: `a_custom_role_does_not_reach_the_private_trash_or_its_file_names`.
+
+**Coste de cambiar.** Si se quisiera (1), es una condición más en `sees_teamspace_sql` (un JOIN a
+los grants del rol personalizado).
+
+## D10. La guardia estática: por función, con lista blanca revisada
+
+`zaca/guardia-docs.sh` recorre `apps/server/src` con awk, atribuye cada `FROM|JOIN` sobre `pages`,
+`page_*`, `database_*` o `teamspaces` a su `fichero::fn`, y da por filtrada la función si en su
+cuerpo aparece alguna marca del filtro (`visible(`, `visible_pages_sql`, `sees_teamspace_sql`,
+`teamspace_usable`, `require_visible`, `user_sees_page`, `retain_visible`, `readable(`,
+`page_in_open_place_sql`). Lo que no está filtrado tiene que estar en `zaca/guardia-docs.lista`
+con su motivo; lo nuevo falla, lo obsoleto avisa. Solo bash+awk para poder correrla sobre un
+upstream recién bajado, antes de compilar.
+
+**Granularidad elegida: función**, no consulta. Una función con una consulta filtrada y otra sin
+filtrar se da por buena; eso lo cubre el test dinámico de fugas (todas las rutas del OpenAPI y
+todas las herramientas MCP con los ids reales). Las dos guardias se complementan: la estática ve
+código nuevo antes de compilar, la dinámica ve lo que de verdad sale por la red.
+
+Las 120 funciones de la primera pasada se revisaron una a una (2-dic-2026): 115 quedaron en la
+lista con motivo (ayudante tras un `page_in_tx`/`open()` filtrado, proceso de sistema, escritura
+tras la comprobación, o lectura de datos propios) y 5 eran fugas que se arreglaron (D8 y D9).
+
+## Aceptados: oráculos menores que no se arreglan (y por qué)
+
+Todos exigen conocer el UUID (v7, no adivinable) de algo privado, y ninguno devuelve contenido:
+
+- **Mover una página a una base privada** (`pages.rs::move_page_expecting`): `is_database` y
+  `ensure_row_capacity` corren antes de `resolve_space`, así que con `parent_id` = una base privada
+  la respuesta es 409 `database_in_database` (si lo movido es una base) o un error de capacidad (si
+  tiene ≥5000 filas) en vez de 404. Upstream ya tenía este oráculo para las páginas privadas
+  personales. Arreglarlo es reordenar código de upstream (hunk grande).
+- **Reordenar teamspaces** (`refuse_private_default`): quien mueve el teamspace por defecto detrás
+  de un privado oculto recibe 422 `teamspace_default_private` y sabe que existe un privado (sin
+  nombre ni id). Es el precio de D4.
+- **Aviso push con retraso** (`push/mod.rs::push_inbox`): una notificación de página se crea solo
+  tras `user_sees_page`; si al destinatario le quitan el acceso en los ~2 s hasta el envío, el push
+  lleva el título actual. Ventana mínima.
+- **Importación completa de Orbit** (`orbit_import/tasks.rs::ensure_teamspace`): casa por nombre
+  con todos los teamspaces, ocultos incluidos; si casa con un privado oculto las páginas fallan con
+  «Orbit refused the page». Solo modo Full (permiso `workspace.export`).
+- **Relaciones sincronizadas entre bases** (`relations.rs::create_synced`, `delete_synced`,
+  `unpair`): la propiedad sincronizada de la base destino lleva el título de la base origen y su
+  id en la config; si la origen es privada, quien ve la destino ve ese título. Y editar la
+  propiedad de la base que se ve modifica el esquema del par en la privada (integridad, no
+  lectura). Es el modelo de datos de upstream; cambiarlo es rediseñar el par.
+- **Nombres de carpeta en la exportación** (`page_export.rs::load_workspace`): reserva los nombres
+  de todos los teamspaces para desambiguar carpetas, así que un teamspace visible con el mismo
+  nombre que uno privado sale como «X (2)».
+- **Rollups** (`rollups.rs::check`): un 422 puede confirmar un `target_property_id` adivinado de
+  una base privada. UUID, en la práctica inútil.
+
 ## Bloqueos
 
 (ninguno por ahora)
