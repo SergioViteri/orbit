@@ -128,6 +128,7 @@ mod webhooks_api;
 mod workspace_export_api;
 mod workspace_roles_api;
 mod workspaces_api;
+mod zaca_teamspaces;
 mod workspace_storage_api;
 
 /// With `autotests = false`, cargo skips a file in `tests/` that has no `mod` line above.
