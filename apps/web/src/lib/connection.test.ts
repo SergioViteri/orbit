@@ -67,6 +67,48 @@ test('retry calls the listeners and the phase stays failed until a source is bac
   expect(store.getState().phase).toBe('connected')
 })
 
+test('time with the page hidden does not count: back on screen, the drop waits again from then', async () => {
+  const store = createConnectionStore({ showAfterMs: 20, failAfterMs: 80 })
+  // The phone puts the app in the background and drops its sockets there.
+  store.setHidden(true)
+  store.report('events', true)
+  await sleep(120)
+  expect(store.getState().phase).toBe('connected')
+  const back = Date.now()
+  store.setHidden(false)
+  expect(store.getState().phase).toBe('connected')
+  expect(store.getState().lostAt!).toBeGreaterThanOrEqual(back)
+  await sleep(10)
+  expect(store.getState().phase).toBe('connected')
+  await sleep(30)
+  expect(store.getState().phase).toBe('lost')
+  await sleep(60)
+  expect(store.getState().phase).toBe('failed')
+  store.report('events', false)
+  expect(store.getState()).toEqual({ phase: 'connected', lostAt: null })
+
+  // A drop shown before the page is hidden stops there and waits again once it is back.
+  store.report('chat', true)
+  await sleep(40)
+  expect(store.getState().phase).toBe('lost')
+  store.setHidden(true)
+  await sleep(100)
+  expect(store.getState().phase).toBe('lost')
+  store.setHidden(false)
+  expect(store.getState().phase).toBe('connected')
+  await sleep(40)
+  expect(store.getState().phase).toBe('lost')
+
+  // `failed` was reached on screen: hiding and showing the page does not clear it.
+  await sleep(60)
+  expect(store.getState().phase).toBe('failed')
+  store.setHidden(true)
+  store.setHidden(false)
+  expect(store.getState().phase).toBe('failed')
+  store.report('chat', false)
+  expect(store.getState().phase).toBe('connected')
+})
+
 test('core queries retry network and 5xx failures with a bounded backoff, never a 4xx', () => {
   expect(isConnectionFailure(new TypeError('Failed to fetch'))).toBe(true)
   expect(isConnectionFailure(problem(503))).toBe(true)

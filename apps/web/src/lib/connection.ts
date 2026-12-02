@@ -33,12 +33,27 @@ export function createConnectionStore(options: ConnectionStoreOptions = {}) {
   const listeners = new Set<() => void>()
   const retryListeners = new Set<() => void>()
   let state = CONNECTED
+  let hidden = false
   let showTimer: ReturnType<typeof setTimeout> | undefined
   let failTimer: ReturnType<typeof setTimeout> | undefined
 
   const set = (next: ConnectionState) => {
     state = next
     for (const listener of listeners) listener()
+  }
+
+  /** The drop counts from now. A hidden page cannot reconnect, so its timers start only when it is visible. */
+  const wait = () => {
+    clearTimeout(showTimer)
+    clearTimeout(failTimer)
+    set({ phase: 'connected', lostAt: Date.now() })
+    if (hidden) return
+    showTimer = setTimeout(() => {
+      if (state.lostAt !== null && state.phase === 'connected') set({ phase: 'lost', lostAt: state.lostAt })
+    }, showAfterMs)
+    failTimer = setTimeout(() => {
+      if (state.lostAt !== null) set({ phase: 'failed', lostAt: state.lostAt })
+    }, failAfterMs)
   }
 
   return {
@@ -58,13 +73,22 @@ export function createConnectionStore(options: ConnectionStoreOptions = {}) {
         set(CONNECTED)
       } else if (state.lostAt === null) {
         // Not shown yet: a blip that ends within `showAfterMs` stays `connected`.
-        set({ phase: 'connected', lostAt: Date.now() })
-        showTimer = setTimeout(() => {
-          if (state.lostAt !== null && state.phase === 'connected') set({ phase: 'lost', lostAt: state.lostAt })
-        }, showAfterMs)
-        failTimer = setTimeout(() => {
-          if (state.lostAt !== null) set({ phase: 'failed', lostAt: state.lostAt })
-        }, failAfterMs)
+        wait()
+      }
+    },
+    /**
+     * The page is hidden (`true`) or visible again (`false`). A phone suspends a hidden app and drops its sockets, so
+     * that time does not count: the timers stop, and a drop still on when the page is back waits again from then.
+     * `failed` stays: it was reached while the page was visible.
+     */
+    setHidden(isHidden: boolean) {
+      if (hidden === isHidden) return
+      hidden = isHidden
+      if (hidden) {
+        clearTimeout(showTimer)
+        clearTimeout(failTimer)
+      } else if (down.size > 0 && state.phase !== 'failed') {
+        wait()
       }
     },
     /** Runs when the user asks to retry: a socket reconnects at once, the shell fetches the core queries again. */
@@ -83,9 +107,12 @@ export const connection = createConnectionStore()
 
 if (typeof window !== 'undefined') {
   const browser = () => connection.report('browser', window.navigator.onLine === false)
+  const visibility = () => connection.setHidden(document.visibilityState === 'hidden')
   window.addEventListener('online', browser)
   window.addEventListener('offline', browser)
+  document.addEventListener('visibilitychange', visibility)
   browser()
+  visibility()
 }
 
 export const reportConnection = connection.report
