@@ -101,7 +101,7 @@ test('making it private PUTs { private: true } and marks the cached teamspace pr
   })
   expect(calls.find((call) => call.method === 'PUT')).toMatchObject({ path: `${base}/t2/access`, body: { private: true } })
   expect(client.getQueryData<ZacaTeamspace[]>(listKey)?.map((item) => item.private ?? null)).toEqual([null, true])
-  expect(client.getQueryData(accessKey)).toEqual({ private: true, members: [] })
+  expect(client.getQueryData<unknown>(accessKey)).toEqual({ private: true, members: [] })
 })
 
 test('the default teamspace cannot be made private: the refusal reads as a sentence and the cache keeps the flag', async () => {
