@@ -218,23 +218,37 @@ impl World {
         (status, body.to_string())
     }
 
-    /// A bearer token of `actor` with every scope and every project, like a personal MCP token.
+    /// A bearer token of `actor` with every content scope and every project, like a personal MCP
+    /// token. Only admins may mint tokens and the role is read again on each request, so `actor`
+    /// is an admin while the token is minted and a plain member right after.
     async fn token(&self, actor: Id) -> String {
-        ApiTokenRepository::new(self.server.database.clone())
+        set_role(&self.server, actor, "admin").await;
+        let scopes = [
+            ApiTokenScope::TasksRead,
+            ApiTokenScope::TasksWrite,
+            ApiTokenScope::TasksImport,
+            ApiTokenScope::DocsRead,
+            ApiTokenScope::DocsWrite,
+            ApiTokenScope::ChatRead,
+            ApiTokenScope::MailRead,
+            ApiTokenScope::MailWrite,
+        ];
+        let issued = ApiTokenRepository::new(self.server.database.clone())
             .create(
                 self.ws.parse().unwrap(),
                 actor,
                 "probe".to_owned(),
                 TokenProjects::All,
-                &ApiTokenScope::ALL,
+                &scopes,
                 false,
                 None,
                 "zaca-test",
                 TimestampMillis::now(),
             )
             .await
-            .unwrap()
-            .token
+            .unwrap();
+        set_role(&self.server, actor, "member").await;
+        issued.token
     }
 }
 
@@ -495,7 +509,7 @@ async fn removing_a_member_closes_their_open_collab_session() {
     let ofi = w.ofi_id().to_owned();
 
     // Bob cannot even open the socket.
-    let url = w.server.ws_url(&w.ws, &page, &format!("v=1&epoch={}", w.page["collab_epoch"]));
+    let url = w.server.ws_url(&w.ws, &page, &format!("v=1&epoch={}", w.page["collab_epoch"].as_str().unwrap()));
     let base = w.server.base.clone();
     assert_eq!(w.server.socket(&url, Some(&w.bob), Some(&base)).await.err(), Some(404));
 
@@ -587,7 +601,7 @@ async fn no_route_leaks_a_private_teamspace_to_a_non_member() {
     }
 
     // The co-editing socket.
-    let url = w.server.ws_url(&w.ws, &w.page_id().to_owned(), &format!("v=1&epoch={}", w.page["collab_epoch"]));
+    let url = w.server.ws_url(&w.ws, &w.page_id().to_owned(), &format!("v=1&epoch={}", w.page["collab_epoch"].as_str().unwrap()));
     let base = w.server.base.clone();
     if w.server.socket(&url, Some(&w.bob), Some(&base)).await.is_ok() {
         leaks.push("collab socket: Bob joined the private page".to_owned());

@@ -45,9 +45,14 @@ pub(crate) fn sees_teamspace_sql(teamspace_sql: &str, workspace_sql: &str, user_
 
 /// The predicate of upstream's `pages::visible`, for a query whose pages table is called `pages`:
 /// the user's own private pages, plus the pages of the teamspaces the user sees.
+///
+/// It is never NULL. A teamspace page has `owner_id` NULL, and `NOT (NULL OR false)` is NULL,
+/// which a `CASE WHEN` skips: the collab socket negates this predicate and would let everyone
+/// in (upstream wrote that check with `IS DISTINCT FROM` for the same reason).
 pub(crate) fn visible_pages_sql(user_sql: &str) -> String {
     format!(
-        "(pages.owner_id = {user_sql} OR (pages.teamspace_id IS NOT NULL AND {}))",
+        "((pages.teamspace_id IS NULL AND pages.owner_id IS NOT NULL AND pages.owner_id = {user_sql}) \
+          OR (pages.teamspace_id IS NOT NULL AND {}))",
         sees_teamspace_sql("pages.teamspace_id", "pages.workspace_id", user_sql)
     )
 }
