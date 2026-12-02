@@ -331,11 +331,10 @@ async fn check_access(
 ) -> Result<Option<Denied>, sqlx::Error> {
     let now = TimestampMillis::now().as_millis();
     let state = match key.kind {
-        DocKind::Page => "(SELECT CASE WHEN deleted_at IS NOT NULL THEN 2 \
-                          WHEN teamspace_id IS NULL AND owner_id IS DISTINCT FROM $2 THEN 1 \
+        DocKind::Page => format!("(SELECT CASE WHEN deleted_at IS NOT NULL THEN 2 \
+                          WHEN NOT {} THEN 1 \
                           WHEN kind = 'database' THEN 3 ELSE 0 END \
-              FROM pages WHERE id = $4 AND workspace_id = $3)"
-            .to_owned(),
+              FROM pages WHERE id = $4 AND workspace_id = $3)", crate::repositories::zaca_teamspaces::visible_pages_sql("$2")),
         // A task in a project the user does not see answers like one in the trash.
         DocKind::Task => format!(
             "(SELECT CASE WHEN tasks.deleted_at IS NOT NULL OR projects.deleted_at IS NOT NULL \

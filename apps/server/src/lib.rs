@@ -76,5 +76,6 @@ pub mod webhooks;
 pub mod workspace_export;
 pub mod workspace_export_routes;
 pub mod workspace_routes;
+pub mod zaca_teamspace_routes;
 
 pub mod realtime;

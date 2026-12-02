@@ -33,6 +33,7 @@ pub mod views;
 pub mod workspace_roles;
 pub mod workspace_storage;
 pub mod workspaces;
+pub mod zaca_teamspaces;
 
 /// Test helper: a trigger that makes `event` (e.g. `BEFORE INSERT`, `BEFORE UPDATE OF revoked_at`)
 /// on `table` fail with `message` for rows that match `when` (an SQL condition on `NEW`).

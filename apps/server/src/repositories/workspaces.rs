@@ -292,12 +292,13 @@ pub enum StorageFileUseKind {
 pub const MAX_LARGEST_FILES: u32 = 500;
 
 /// Every use of the largest blobs of workspace `$1`, largest blob first. Names in private places are `NULL`.
-const LARGEST_FILE_USES: &str = "SELECT b.id AS blob_id, b.byte_size, u.kind, u.file_name, u.title \
+/// Zaca: a page of a private teamspace the actor (`$4`) does not see is a private place too.
+fn largest_file_uses() -> String { let open = super::zaca_teamspaces::page_in_open_place_sql("p", "$4"); format!("SELECT b.id AS blob_id, b.byte_size, u.kind, u.file_name, u.title \
      FROM attachment_blobs b LEFT JOIN ( \
        SELECT r.blob_id, 'task' AS kind, r.display_name AS file_name, t.title AS title \
          FROM attachment_references r JOIN tasks t ON t.id = r.task_id WHERE r.workspace_id = $1 \
-       UNION ALL SELECT f.blob_id, CASE WHEN p.owner_id IS NULL THEN 'page' ELSE 'private' END, \
-         CASE WHEN p.owner_id IS NULL THEN f.file_name END, CASE WHEN p.owner_id IS NULL THEN p.title END \
+       UNION ALL SELECT f.blob_id, CASE WHEN {open} THEN 'page' ELSE 'private' END, \
+         CASE WHEN {open} THEN f.file_name END, CASE WHEN {open} THEN p.title END \
          FROM page_files f JOIN pages p ON p.id = f.page_id WHERE f.workspace_id = $1 \
        UNION ALL SELECT f.blob_id, CASE WHEN c.kind = 'public' THEN 'channel' ELSE 'private' END, \
          CASE WHEN c.kind = 'public' THEN f.file_name END, CASE WHEN c.kind = 'public' THEN c.name END \
@@ -308,7 +309,7 @@ const LARGEST_FILE_USES: &str = "SELECT b.id AS blob_id, b.byte_size, u.kind, u.
      ) u ON u.blob_id = b.id \
      WHERE b.id IN (SELECT id FROM attachment_blobs WHERE workspace_id = $1 AND deleted_at IS NULL \
        ORDER BY byte_size DESC, id LIMIT $2 OFFSET $3) \
-     ORDER BY b.byte_size DESC, b.id, u.kind, u.title, u.file_name";
+     ORDER BY b.byte_size DESC, b.id, u.kind, u.title, u.file_name") }
 
 #[derive(Debug, Error)]
 pub enum WorkspaceError {
@@ -632,7 +633,7 @@ impl WorkspaceRepository {
         .await?;
         let admin = workspace.permissions.contains(&Permission::WorkspaceUpdate);
         let largest_files = if admin {
-            self.largest_files(workspace_id, file_limit.min(MAX_LARGEST_FILES), file_offset)
+            self.largest_files(workspace_id, actor_id, file_limit.min(MAX_LARGEST_FILES), file_offset)
                 .await?
         } else {
             Vec::new()
@@ -655,13 +656,15 @@ impl WorkspaceRepository {
     async fn largest_files(
         &self,
         workspace_id: Id,
+        actor_id: Id,
         limit: u32,
         offset: u32,
     ) -> Result<Vec<StorageFile>, WorkspaceError> {
-        let rows = sqlx::query(LARGEST_FILE_USES)
+        let rows = sqlx::query(sqlx::AssertSqlSafe(largest_file_uses()))
             .bind(workspace_id.to_string())
             .bind(i64::from(limit))
             .bind(i64::from(offset))
+            .bind(actor_id.to_string())
             .fetch_all(self.database.pool())
             .await?;
         let mut files: Vec<(String, StorageFile)> = Vec::new();

@@ -104,6 +104,7 @@ pub fn production_router(
         .merge(export_router(api.exports))
         .merge(workspace_export_router(api.workspace_exports))
         .merge(teamspace_router(api.teamspaces))
+        .merge(crate::zaca_teamspace_routes::router(std::sync::Arc::clone(&identity), cookie_mode))
         .merge(custom_page_router(api.custom_pages))
         .merge(attachment_router(api.attachments))
         .merge(integration_router(api.integrations))
