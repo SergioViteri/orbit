@@ -519,6 +519,7 @@ fn purge_error(error: PageError) -> TokenApiError {
 fn teamspace_error(error: TeamspaceError) -> TokenApiError {
     match error {
         TeamspaceError::NotFound => TokenApiError::NotAvailable,
+        TeamspaceError::PrivateDefault => TokenApiError::Conflict("The default teamspace cannot be private: move another one to the top first"),
         TeamspaceError::Forbidden => {
             TokenApiError::Forbidden("Only workspace owners and admins may delete teamspaces")
         }

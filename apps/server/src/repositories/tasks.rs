@@ -4053,9 +4053,9 @@ impl TaskRepository {
             // Page-comment mentions stay hidden while the page is trashed or out of the
             // recipient's reach (moved into someone else's private space).
             .push(
-                " AND (page_id IS NULL OR EXISTS (SELECT 1 FROM pages WHERE pages.id = notifications.page_id \
+                format!(" AND (page_id IS NULL OR EXISTS (SELECT 1 FROM pages WHERE pages.id = notifications.page_id \
                  AND pages.deleted_at IS NULL \
-                 AND (pages.teamspace_id IS NOT NULL OR pages.owner_id = notifications.recipient_user_id)))",
+                 AND {}))", super::zaca_teamspaces::visible_pages_sql("notifications.recipient_user_id")),
             )
             // Chat mentions stay hidden once the recipient cannot read the conversation
             // (it left a private channel).

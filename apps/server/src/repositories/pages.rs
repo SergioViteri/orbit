@@ -68,7 +68,7 @@ const SUMMARY_COLUMNS: &str = "pages.id AS id, pages.parent_id AS parent_id, pag
 /// Teamspace pages plus the caller's private pages; binds the caller's user id.
 /// `param` is the placeholder number of that bind in the final query.
 pub(super) fn visible(param: usize) -> String {
-    format!("(pages.teamspace_id IS NOT NULL OR pages.owner_id = ${param})")
+    super::zaca_teamspaces::visible_pages_sql(&format!("${param}"))
 }
 
 /// `SELECT` of the strings in the JSON text array bound at placeholder `param`.
@@ -1962,11 +1962,11 @@ impl PageRepository {
         now: TimestampMillis,
     ) -> Result<PageTrashEmptied, PageError> {
         let actor = require_access(self.database.pool(), workspace_id, actor_id).await?;
-        let roots = sqlx::query_scalar::<_, String>(
+        let roots = sqlx::query_scalar::<_, String>(sqlx::AssertSqlSafe(format!(
             "SELECT id FROM pages WHERE workspace_id = $1 AND deleted_at IS NOT NULL \
-             AND trashed_with = id AND (owner_id = $2 OR ($3 = 1 AND teamspace_id IS NOT NULL)) \
-             ORDER BY deleted_at, id",
-        )
+             AND trashed_with = id AND (owner_id = $2 OR ($3 = 1 AND teamspace_id IS NOT NULL AND {})) \
+             ORDER BY deleted_at, id", super::zaca_teamspaces::sees_teamspace_sql("pages.teamspace_id", "pages.workspace_id", "$2")
+        )))
         .bind(workspace_id.to_string())
         .bind(actor_id.to_string())
         .bind(i64::from(actor.can_purge_page(false)))
@@ -2836,11 +2836,11 @@ async fn check_purgeable(
     let actor = require_access_tx(tx, workspace_id, actor_id).await?;
     match request {
         PurgeRequest::Trash => {
-            let found: i64 = sqlx::query_scalar(
+            let found: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
                 "SELECT COUNT(*) FROM pages WHERE id = $1 AND workspace_id = $2 \
                  AND deleted_at IS NOT NULL AND trashed_with = id \
-                 AND (owner_id = $3 OR ($4 = 1 AND teamspace_id IS NOT NULL))",
-            )
+                 AND (owner_id = $3 OR ($4 = 1 AND teamspace_id IS NOT NULL AND {}))", super::zaca_teamspaces::sees_teamspace_sql("pages.teamspace_id", "pages.workspace_id", "$3")
+            )))
             .bind(root.to_string())
             .bind(workspace_id.to_string())
             .bind(actor_id.to_string())
@@ -3119,7 +3119,7 @@ async fn resolve_space(
         return Ok(PageSpace::Private(actor_id));
     }
     if let Some(teamspace_id) = request.teamspace_id {
-        return if teamspace_exists(tx, workspace_id, teamspace_id).await? {
+        return if teamspace_exists(tx, workspace_id, teamspace_id).await? && super::zaca_teamspaces::teamspace_usable(tx, workspace_id, teamspace_id, actor_id).await? {
             Ok(PageSpace::Teamspace(teamspace_id))
         } else {
             Err(PageError::TeamspaceNotFound)

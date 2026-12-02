@@ -310,6 +310,7 @@ fn teamspace_problem(
 ) -> ApiError {
     match error {
         TeamspaceError::NotFound => not_found(instance, request_id),
+        TeamspaceError::PrivateDefault => crate::zaca_teamspace_routes::private_default_problem(instance, request_id),
         TeamspaceError::Forbidden => ApiError::new(
             StatusCode::FORBIDDEN,
             "workspace_action_forbidden",

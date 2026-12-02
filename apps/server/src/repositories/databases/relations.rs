@@ -31,7 +31,7 @@ pub const MAX_LINKS: usize = MAX_CELL_ITEMS;
 
 /// Pages the reader can read: teamspace pages and the reader's private pages (binds the reader).
 fn readable(param: usize) -> String {
-    format!("(pages.teamspace_id IS NOT NULL OR pages.owner_id = ${param})")
+    crate::repositories::zaca_teamspaces::visible_pages_sql(&format!("${param}"))
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Serialize, Deserialize)]

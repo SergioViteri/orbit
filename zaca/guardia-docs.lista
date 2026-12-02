@@ -1,0 +1,122 @@
+# Lista blanca de zaca/guardia-docs.sh: funciones de apps/server/src que leen tablas de docs en SQL
+# sin usar el filtro de visibilidad del parche, revisadas una a una (2-dic-2026). Formato:
+# apps/server/src/<fichero>::<fn><TAB><motivo>. Etiquetas: «tras filtro» (ayudante llamado tras una
+# comprobación de visibilidad), «sistema» (sin usuario detrás), «escritura» (UPDATE/DELETE tras la
+# comprobación), «sin fuga» (otro motivo). Los «(aceptado)» son oráculos menores anotados en PROPUESTA.md.
+# Una función nueva aquí = revisarla de verdad antes de añadirla; si fuga, se arregla en el parche.
+
+apps/server/src/collab/hub.rs::catch_up	sistema: aplica al room el snapshot/log de otros servidores; solo emite a conexiones admitidas por socket::check_access
+apps/server/src/collab/hub.rs::load	sistema: carga snapshot/log al abrir el room; se llega por join tras check_access o desde rutas que ya pasaron visible()
+apps/server/src/collab/hub.rs::rebuild	escritura: UPDATE/DELETE del doc colaborativo al reconstruirlo; no devuelve nada, cierra el room con RESET
+apps/server/src/collab/hub.rs::persist	sistema: lee audited_at para decidir si audita al persistir; no devuelve contenido
+apps/server/src/collab/hub.rs::flush	sistema: mira si hay log sin proyectar y lo persiste; lo llaman export y duplicado tras visible()
+apps/server/src/collab/hub.rs::flush_workspace	sistema: ids de docs con log pendiente para proyectarlos (unlink_trashed, duplicate_page); nada llega al usuario
+apps/server/src/collab/hub.rs::replace	escritura: lee epoch y reescribe el doc en la tx del llamador (update/restore), que ya pasó visible()
+apps/server/src/collab/hub.rs::generation	sin fuga: lee el token global page_collab_meta.generation, sin datos de páginas
+apps/server/src/collab/hub.rs::compact_log	escritura: compactación del log dentro de persist; mantenimiento interno del hub
+apps/server/src/collab/kind_page.rs::meta	tras filtro: solo la llama hub.load, alcanzado tras socket::check_access o desde rutas HTTP ya filtradas
+apps/server/src/collab/kind_page.rs::content	tras filtro: fuente del doc en hub.initialize/rebuild; solo se sirve por el socket tras check_access
+apps/server/src/live/events.rs::epoch	sin fuga: token global page_collab_meta.generation en el saludo del live socket; no revela páginas
+apps/server/src/notion/import.rs::trash_unfilled_pages	sistema: job de la importación sobre sus propias páginas; manda a la papelera vía pages.delete_page (comprueba acceso)
+apps/server/src/notion/import.rs::create_item	sistema: COUNT sobre el page_id que asignó la propia importación; no devuelve nada
+apps/server/src/notion/import.rs::attached_files	sistema: ficheros de la página que la propia importación acaba de crear (deduplica por sha256)
+apps/server/src/obsidian/import.rs::trash_unfilled_pages	sistema: job de la importación sobre sus propias páginas; manda a la papelera vía pages.delete_page (comprueba acceso)
+apps/server/src/obsidian/import.rs::create_item_page	sistema: COUNT sobre el page_id que asignó la propia importación; no devuelve nada
+apps/server/src/obsidian/import.rs::attached_files	sistema: ficheros de la página que la propia importación acaba de crear (deduplica por sha256)
+apps/server/src/orbit_import/pages.rs::page_is_private	sistema: lee teamspace_id de una página creada por esta misma importación para decidir cómo importar comentarios
+apps/server/src/orbit_import/tasks.rs::ensure_teamspace	sin fuga (aceptado): solo en importación Full; casa por nombre con todos los teamspaces, ver PROPUESTA.md «Aceptados»
+apps/server/src/push/mod.rs::push_inbox	tras filtro: las notificaciones de página se crean tras user_sees_page; ventana de 2 s hasta el envío, ver PROPUESTA.md
+apps/server/src/repositories/account.rs::delete_account_unchecked	escritura: DELETE de page_favorites/page_visits del propio usuario al borrar su cuenta
+apps/server/src/repositories/attachments.rs::delete	escritura: page_files solo en el NOT EXISTS del UPDATE de cuarentena; antes pasa task_access y require_comment_editor
+apps/server/src/repositories/backup_items.rs::live_page_in	sistema: restauración desde backup por el admin de instancia; solo da un booleano sobre el padre
+apps/server/src/repositories/billing.rs::trial_usage_in	sin fuga: COUNT de páginas del workspace para el límite de la prueba
+apps/server/src/repositories/databases.rs::ensure_row_capacity	tras filtro: create_row/import/create_page abren antes; en move_page va antes de resolve_space (solo revela ≥5000 filas)
+apps/server/src/repositories/databases/board.rs::drop_former_members	tras filtro: create/update_view (writable_views→open) y views_in_tx, siempre tras open()
+apps/server/src/repositories/databases/copy.rs::	tras filtro: línea de load_database_data; la llama duplicate_page tras page_in_tx(visible) o el restore de admin
+apps/server/src/repositories/databases/export.rs::export_data	tras filtro: page_export solo pasa bases exportadas (visible) o bloques cuyo id está en titles; relaciones vía readable
+apps/server/src/repositories/databases/files.rs::check_page_files	tras filtro: update_values (open+child_kind) e insert_row_in_tx (open); solo valida file_ids de esa fila
+apps/server/src/repositories/databases/files.rs::remap_page	escritura: solo create_template tras open()+child_kind; reescribe valores del template nuevo
+apps/server/src/repositories/databases/files.rs::first_image_url	sin fuga: sin ningún llamador en el repo (código muerto)
+apps/server/src/repositories/databases/gallery.rs::fill	tras filtro: solo DatabaseRepository::get_with, tras open() (page_in_tx con visible())
+apps/server/src/repositories/databases/import.rs::insert_rows	escritura: INSERT de filas; import_csv tras open() y create_page tras resolve_space; el MAX(position) es interno
+apps/server/src/repositories/databases/links.rs::delete_link	escritura: DELETE tras writable_views (open de la base + require_link + host visible)
+apps/server/src/repositories/databases/links.rs::require_link	tras filtro: get_with, writable_views, link_host y agent stored_views la llaman tras open()
+apps/server/src/repositories/databases/links.rs::without_link_blocks	sin fuga: linked_databases (link→base para copiar); la base no se devuelve y leerla exige open()
+apps/server/src/repositories/databases/moves.rs::move_values	tras filtro: carry_row_values desde create_page/move_page tras page_in_tx y resolve_space
+apps/server/src/repositories/databases/properties.rs::delete_property	escritura: DELETE tras open()+unlocked y comprobar que la propiedad es de la base abierta
+apps/server/src/repositories/databases/properties.rs::stored_values	tras filtro: create/update_property y remove_missing_options tras open(); valores para convertir, no se devuelven
+apps/server/src/repositories/databases/properties.rs::properties_in_tx	tras filtro: helper; las lecturas de usuario abren la base antes; otros usos no devuelven filas
+apps/server/src/repositories/databases/relation_import.rs::import_relation	sistema: job de import Notion sobre bases y filas que él creó; devuelve bool
+apps/server/src/repositories/databases/relation_import.rs::property_exists	sistema: idempotencia del import Notion; COUNT por un id derivado, devuelve bool
+apps/server/src/repositories/databases/relation_import.rs::replace	sistema: import Notion; sustituye la propiedad planificada en bases creadas por el import
+apps/server/src/repositories/databases/relations.rs::copy_page_links	escritura: INSERT…SELECT desde create_template tras open()+child_kind; al leer, los enlaces se filtran con readable
+apps/server/src/repositories/databases/relations.rs::write_cell	tras filtro: write_values/insert_row_in_tx tras open(); ids exigidos en readable_rows
+apps/server/src/repositories/databases/relations.rs::property_by_id	tras filtro: write_cell, delete_synced/unpair (id del config guardado); no llega al cliente
+apps/server/src/repositories/databases/relations.rs::delete_synced	escritura: vía sync_pair tras open() de la base origen; integridad del par, ver PROPUESTA.md «Aceptados»
+apps/server/src/repositories/databases/relations.rs::unpair	escritura: vía detach tras open() de la base dueña; mueve enlaces y config del par; no devuelve nada
+apps/server/src/repositories/databases/relations.rs::drop_property_links	escritura: DELETE de enlaces de una propiedad de la base ya abierta
+apps/server/src/repositories/databases/relations.rs::detach	escritura: drop_row_links (DELETE de enlaces de una fila); la llama move_values tras page_in_tx+resolve_space
+apps/server/src/repositories/databases/relations.rs::copy_links	tras filtro: write_database_data (duplicate tras page_in_tx; restore de admin); al leer filtra readable
+apps/server/src/repositories/databases/relations.rs::notify_dependents	sistema: emite database.related_changed; el socket envía workspace.changed sin ids
+apps/server/src/repositories/databases/rows.rs::trash_rows	escritura: UPDATE recursivo tras open() y solo para ids de row_ids (filas del espacio de la base)
+apps/server/src/repositories/databases/rows.rs::require_row	tras filtro: move_row y buttons::press la llaman justo después de open()
+apps/server/src/repositories/databases/rows.rs::delete_value	escritura: DELETE desde write_values/update_property tras open(), o desde el import Notion
+apps/server/src/repositories/databases/rows.rs::children_in_tx	tras filtro: get/export/agent/formula/templates tras open(); en rollups solo cuentan ids filtrados con readable
+apps/server/src/repositories/databases/search.rs::refresh_search_text	sistema: recalcula pages.property_text y devuelve un recuento; la búsqueda filtra con visible()
+apps/server/src/repositories/databases/search.rs::refresh_rows	sistema: recalcula property_text de las copias (duplicate/restore); no devuelve contenido
+apps/server/src/repositories/databases/search.rs::fill_search_text	sistema: relleno en segundo plano desde app.rs; sin usuario detrás
+apps/server/src/repositories/databases/search.rs::row_search_lines	tras filtro: solo search_pages, sobre ids ya filtrados con visible() y NOT_TEMPLATE
+apps/server/src/repositories/databases/templates.rs::	sin fuga: constantes NOT_TEMPLATE/IS_TEMPLATE, trozos de predicado SQL
+apps/server/src/repositories/databases/templates.rs::stored_templates	tras filtro: get_with, fill, create/update/delete_template y retain_default, todos tras open()
+apps/server/src/repositories/databases/templates.rs::child_kind	tras filtro: update_values/create_template tras open(); is_template se usa tras page_in_tx
+apps/server/src/repositories/databases/templates.rs::row_ids	tras filtro: insert_row/trash_rows/move_row/agent_trash_rows tras open(); filtra por el espacio de la base
+apps/server/src/repositories/databases/templates.rs::write_placeholders	tras filtro: update_values tras open()+child_kind
+apps/server/src/repositories/databases/templates.rs::fill	tras filtro: insert_row_in_tx tras open(); stored_templates ata template_id a la base; relaciones vía readable
+apps/server/src/repositories/databases/templates.rs::copy_body	tras filtro: create_template (open+child_kind) y copy_into_row (tras fill)
+apps/server/src/repositories/databases/templates.rs::load_copies	tras filtro: load_database_data con bases del subárbol de duplicate_page (visible) o del restore de admin
+apps/server/src/repositories/databases/templates.rs::create_template	tras filtro: open() y child_kind(database_id, from) antes de leer la fila origen
+apps/server/src/repositories/databases/templates.rs::delete_template	escritura: subárbol + DELETE tras open() y tras comprobar que el template es de esa base
+apps/server/src/repositories/databases/unique_id.rs::number_rows	sistema: numeración unique_id tras el open() del llamador; devuelve ids solo para reindexar
+apps/server/src/repositories/databases/views.rs::delete_view	escritura: DELETE tras writable_views (open; base sin bloquear o host visible)
+apps/server/src/repositories/databases/views.rs::raw_views	tras filtro: todos los llamadores abren antes (views, links, properties, templates, import, export, duplicate)
+apps/server/src/repositories/page_comments.rs::delete_comment	escritura: DELETE del comentario tras visible_page, require_thread y require_own_comment
+apps/server/src/repositories/page_comments.rs::delete_thread	escritura: COUNT y DELETE del hilo tras visible_page y require_thread (filtra por page_id)
+apps/server/src/repositories/page_comments.rs::require_thread	tras filtro: sus 5 llamadores llaman antes a visible_page; filtra por page_id
+apps/server/src/repositories/page_comments.rs::require_own_comment	tras filtro: update/delete_comment, tras visible_page y require_thread; solo da el autor para el 403
+apps/server/src/repositories/page_comments.rs::replace_mentions	tras filtro: vía insert/update_comment tras visible_page; can_see usa user_sees_page
+apps/server/src/repositories/page_comments.rs::load_comment	tras filtro: add/update_comment tras visible_page; filtra por page_id
+apps/server/src/repositories/page_comments.rs::load_threads	tras filtro: threads() y load_thread, siempre tras visible_page; filtra por page_id
+apps/server/src/repositories/page_comments.rs::mentions_of	tras filtro: solo desde load_comment/load_threads, tras visible_page; filtra por la página comprobada
+apps/server/src/repositories/page_export.rs::load_files	tras filtro: solo recibe ids que load()/load_workspace() leyeron con visible()
+apps/server/src/repositories/page_export.rs::load_databases	tras filtro: bases entre las páginas exportadas (visibles) o databaseId presentes en titles (filtrado)
+apps/server/src/repositories/page_files.rs::page_has_file	tras filtro: solo write_page tras page_in_tx, con el page_id de la URL igual al de la página comprobada
+apps/server/src/repositories/page_versions.rs::snapshot_before_edit	tras filtro: write_page tras page_in_tx, o proyección collab con el socket autorizado; escribe una versión
+apps/server/src/repositories/page_versions.rs::store_version	escritura: INSERT de versión tras page_in_tx (restore_page_version, importación) o desde snapshot_before_edit
+apps/server/src/repositories/page_versions.rs::thin_versions	sistema: retención de historial en purge_retention → purge_expired; sin actor
+apps/server/src/repositories/page_versions.rs::version_in_tx	tras filtro: page_version tras require_visible_page, restore_page_version tras page_in_tx; liga versión a page_id
+apps/server/src/repositories/pages.rs::	sin fuga: constante PAGE_COLUMNS; sus subconsultas leen epoch collab y base padre de la propia fila, ya filtrada
+apps/server/src/repositories/pages.rs::delete_page_expecting	escritura: UPDATE del subárbol tras page_in_tx; los hijos comparten espacio con la raíz visible
+apps/server/src/repositories/pages.rs::unlink_trashed	escritura: tras delete_page_expecting (page_in_tx); quita enlaces en otras páginas sin devolver nada
+apps/server/src/repositories/pages.rs::restore_page	tras filtro: page_in_tx(deleted=true) con visible da 404 a quien no es miembro; el lote comparte espacio
+apps/server/src/repositories/pages.rs::purge_trashed_root	escritura: DELETE del subárbol tras check_purgeable (filtrada en sus dos ramas) desde empty_trash_roots/purge_page
+apps/server/src/repositories/pages.rs::remove_favorite	tras filtro: page_in_tx antes del DELETE; una página privada ajena da siempre 404
+apps/server/src/repositories/pages.rs::record_visit	tras filtro: page_in_tx da 404 antes del INSERT; el DELETE de recorte solo toca visitas propias
+apps/server/src/repositories/pages.rs::favorite_order	sin fuga: solo lee favoritos propios (user_id = actor); la respuesta sale de visible_favorites
+apps/server/src/repositories/pages.rs::sibling_ids	tras filtro: el espacio y el padre vienen de page_in_tx/resolve_space; solo alimenta renumber
+apps/server/src/repositories/pages.rs::is_ancestor	tras filtro: move_page_expecting tras page_in_tx y resolve_space; solo un bool que acaba en 400
+apps/server/src/repositories/pages.rs::is_database	sin fuga (aceptado): en move_page va antes de resolve_space; 409 vs 404 delata que un id es una base, ver PROPUESTA.md
+apps/server/src/repositories/pages.rs::created_whole_subtree	tras filtro: move_page_expecting tras page_in_tx; solo un bool para el permiso (403)
+apps/server/src/repositories/pages.rs::move_descendants	escritura: UPDATE del espacio del subárbol tras page_in_tx y resolve_space (destino visible)
+apps/server/src/repositories/pages.rs::collab_generation	sin fuga: lee la generación global de page_collab_meta (id=1)
+apps/server/src/repositories/pages.rs::page_by_id_in_tx	sistema: solo unlink_trashed y project_collab_content (socket ya autorizado); nunca se devuelve al cliente
+apps/server/src/repositories/tasks.rs::task_columns	sin fuga: subconsulta al token global page_collab_meta.generation como collab_epoch de las tareas
+apps/server/src/repositories/teamspaces.rs::create_teamspace	sin fuga: MAX(position) para colocar el teamspace nuevo
+apps/server/src/repositories/teamspaces.rs::ordered_teamspaces	tras filtro: sus llamadores (teamspaces, move_teamspace) pasan la lista por retain_visible
+apps/server/src/repositories/teamspaces.rs::default_teamspace	sin fuga: el primero por posición nunca es privado (set_private y refuse_private_default lo garantizan)
+apps/server/src/repositories/teamspaces.rs::teamspace_exists	tras filtro: en resolve_space va junto a teamspace_usable; en backup_items solo la usa el admin de instancia
+apps/server/src/repositories/teamspaces.rs::teamspace_in_tx	tras filtro: update, move y delete_teamspace la siguen de require_visible; ambos fallos dan el mismo NotFound
+apps/server/src/repositories/workspaces.rs::purge_expired	sistema: purga por lotes de workspaces borrados o caducados
+apps/server/src/repositories/zaca_teamspaces.rs::refuse_private_default	sin fuga (aceptado): booleano tras mover/borrar; solo delata que hay un privado, ver PROPUESTA.md «Aceptados»
+apps/server/src/token_api.rs::list_docs	tras filtro: la lista sale de PageRepository::pages (visible); su SQL propio solo saca ids de teamspaces para excluir
+apps/server/src/workspace_export/archive.rs::contents	sin fuga: arma el diccionario id→nombre de personas; lo exportado ya va filtrado
+apps/server/src/workspace_export/archive.rs::pages	tras filtro: las páginas vienen de PageExportRepository::load_workspace (visible); detalles e hilos se cruzan con ellas
