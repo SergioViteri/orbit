@@ -33,6 +33,7 @@ pub mod mail;
 pub mod mail_certificate;
 pub mod mail_delivery;
 pub mod mail_dns;
+pub mod zaca_relay_spam;
 pub mod mail_hostname;
 pub mod mail_image_proxy;
 pub mod mail_intake;

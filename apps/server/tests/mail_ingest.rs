@@ -985,3 +985,37 @@ async fn only_mailbox_members_get_the_live_event() {
         })
     );
 }
+
+/// Zacatrus patch (sistemas/orbit-parches): the filter in front of Orbit (rspamd) marks spam with
+/// `X-Spam: Yes`; such a message goes to Spam like a DMARC failure, and does not join an inbox
+/// thread. Without the field, or with `No`, it is filed as usual.
+#[tokio::test]
+async fn relay_spam_field_files_the_message_as_spam() {
+    let fixture = Fixture::new().await;
+    fixture.deliver(&first()).await;
+    fixture
+        .deliver(&mail(
+            "Ann <ann@sender.test>",
+            "ham@sender.test",
+            "X-Spam: No\r\n",
+            "Lunch on Friday",
+            "Are you coming?",
+        ))
+        .await;
+    fixture
+        .deliver(&mail(
+            "Ann <ann@sender.test>",
+            "spam@sender.test",
+            "In-Reply-To: <first@sender.test>\r\nX-Spam: Yes\r\n",
+            "Re: Invoice for October",
+            "Cheap watches.",
+        ))
+        .await;
+
+    let threads = fixture.threads().await;
+    assert_eq!(threads.len(), 3, "the spam does not join the inbox thread");
+    assert_eq!(threads[0].folder, "inbox");
+    assert_eq!(threads[0].count, 1);
+    assert_eq!(threads[1].folder, "inbox");
+    assert_eq!(threads[2].folder, "spam");
+}

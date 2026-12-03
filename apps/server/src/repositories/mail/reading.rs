@@ -741,6 +741,7 @@ impl MailRepository {
 
         let mut changed = Vec::new();
         let mut mailboxes = BTreeSet::new();
+        let mut zaca_lessons = Vec::new();
         for thread_id in thread_ids.iter().collect::<BTreeSet<_>>() {
             let Some(row) = sqlx::query(
                 "SELECT t.mailbox_id, t.folder, t.last_message_at FROM mail_threads t \
@@ -759,6 +760,7 @@ impl MailRepository {
             let last_message_at: i64 = row.try_get("last_message_at")?;
             let id = thread_id.to_string();
             move_thread(&mut transaction, &id, &folder, change, now).await?;
+            zaca_lessons.extend(super::zaca_rspamd::lesson(&id, &folder, change));
             if let Some(read) = change.read {
                 sqlx::query(
                     "INSERT INTO mail_thread_user_state (thread_id, membership_id, last_read_at, starred) \
@@ -827,6 +829,7 @@ impl MailRepository {
             );
         }
         transaction.commit().await?;
+        self.zaca_teach_rspamd(zaca_lessons);
 
         let events: Vec<NewEvent> = threads
             .iter()
