@@ -255,9 +255,11 @@ impl MailRepository {
         let raw = open_blob(&key, &receipt_aad(receipt_id), &sealed)?;
         drop(sealed);
         let content = Content::of(&raw);
+        let relay_spam = crate::zaca_relay_spam::flagged(&raw);
         drop(raw);
         let dmarc_failed = serde_json::from_str::<AuthOutcome>(&receipt.auth)
-            .is_ok_and(|auth| matches!(auth.dmarc, DmarcVerdict::Fail { .. }));
+            .is_ok_and(|auth| matches!(auth.dmarc, DmarcVerdict::Fail { .. }))
+            || relay_spam;
 
         let workspace_id = receipt.workspace_id;
         let mut transaction = self.database.workspace_transaction(workspace_id).await?;

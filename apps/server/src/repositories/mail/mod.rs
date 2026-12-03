@@ -29,6 +29,7 @@ mod signatures;
 mod suppressions;
 mod threads;
 mod vacation;
+mod zaca_rspamd;
 
 use orbit_platform::{Database, Id, TimestampMillis, UploadError, UploadService};
 use sqlx::{Any, Transaction};
@@ -159,6 +160,7 @@ pub struct MailRepository {
     /// Where file links point (`{origin}/mail/f/{token}`): the content origin, else the public
     /// origin. Empty: a message with a link file is held (`link_origin_missing`).
     link_origin: String,
+    zaca_rspamd: Option<std::sync::Arc<zaca_rspamd::Controller>>,
 }
 
 impl MailRepository {
@@ -171,6 +173,7 @@ impl MailRepository {
             app_key,
             cloud: false,
             link_origin: String::new(),
+            zaca_rspamd: zaca_rspamd::Controller::from_env(),
         }
     }
 
