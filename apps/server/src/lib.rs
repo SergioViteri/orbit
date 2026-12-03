@@ -39,6 +39,7 @@ pub mod mail_intake;
 pub mod mail_listener;
 pub mod mail_routes;
 pub mod mail_send;
+pub mod zaca_mail_send_only;
 pub mod mcp;
 pub mod metrics;
 pub mod notion;

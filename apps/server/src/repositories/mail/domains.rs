@@ -1180,7 +1180,9 @@ impl MailRepository {
         if domain.status != DomainStatus::Verified {
             return Ok(SendReadiness::NotReady(DomainUnverified));
         }
-        if domain.report.as_ref().map(|report| &report.mx) != Some(&RecordStatus::Ok) {
+        if domain.report.as_ref().map(|report| &report.mx) != Some(&RecordStatus::Ok)
+            && !crate::zaca_mail_send_only::is_send_only(&self.database, &domain.name).await
+        {
             return Ok(SendReadiness::NotReady(InboundNotLive));
         }
         let active: i64 = sqlx::query_scalar(

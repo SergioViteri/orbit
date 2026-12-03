@@ -725,6 +725,25 @@ async fn refused_when_not_ready() {
     assert_eq!(status, StatusCode::OK, "{body}");
 }
 
+/// Zacatrus patch: a send-only domain (a row in `zaca_mail_send_only`) sends while its MX points
+/// elsewhere; any other domain still waits for inbound.
+#[tokio::test]
+async fn send_only_domain_sends_without_inbound() {
+    let f = Fixture::new().await;
+    let draft = f.draft(&["x@out.test"]).await;
+    f.sql("UPDATE mail_domains SET dns_report = '{\"verify\":{\"status\":\"ok\"},\"mx\":{\"status\":\"missing\"},\"dkim\":{\"status\":\"ok\"},\"spf\":{\"status\":\"ok\"},\"dmarc\":{\"status\":\"ok\"}}'").await;
+    let (status, body) = f.send(&draft, json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "{body}");
+    assert_eq!(body["reason"], "inbound_not_live", "{body}");
+    f.sql("CREATE TABLE IF NOT EXISTS zaca_mail_send_only (name TEXT PRIMARY KEY)").await;
+    f.sql("INSERT INTO zaca_mail_send_only (name) VALUES ('another.test')").await;
+    let (status, body) = f.send(&draft, json!({})).await;
+    assert_eq!(status, StatusCode::CONFLICT, "another domain does not count: {body}");
+    f.sql("INSERT INTO zaca_mail_send_only (name) SELECT lower(name) FROM mail_domains").await;
+    let (status, body) = f.send(&draft, json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
 #[tokio::test]
 async fn refused_when_paused() {
     let f = Fixture::new().await;
