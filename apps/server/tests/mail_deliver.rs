@@ -932,6 +932,42 @@ async fn local_recipient_goes_to_intake() {
     assert_eq!(detail.messages[0].auth.dkim, MailAuthResult::Pass);
 }
 
+/// Zacatrus patch: a send-only domain (a row in `zaca_mail_send_only`) keeps its mailboxes at the
+/// other provider, so mail to it goes by the route even with its MX right, to an unknown address
+/// or to one with a mailbox here. Without the row the same domain stays local, as upstream.
+#[tokio::test]
+async fn send_only_domain_recipients_go_by_the_route() {
+    let f = Fixture::new().await;
+    f.second_workspace("ok").await;
+    let (id, t0) = f.send(&["nobody@two.test"], &[], &[]).await;
+    f.run(id, t0).await;
+    assert!(
+        f.fake.recipients().is_empty(),
+        "without the row it is local"
+    );
+    assert_eq!(f.status_of(id, "nobody@two.test").await, "bounced");
+
+    f.sql(
+        "CREATE TABLE IF NOT EXISTS zaca_mail_send_only (name TEXT PRIMARY KEY)",
+        &[],
+    )
+    .await;
+    f.sql(
+        "INSERT INTO zaca_mail_send_only (name) VALUES ('two.test')",
+        &[],
+    )
+    .await;
+    let (id, t0) = f.send(&["maite@two.test", "carl@two.test"], &[], &[]).await;
+    f.run(id, t0).await;
+    assert_eq!(
+        f.fake.recipients(),
+        BTreeSet::from(["maite@two.test".to_owned(), "carl@two.test".to_owned()]),
+        "a send-only domain goes by the route"
+    );
+    assert_eq!(f.status_of(id, "maite@two.test").await, "delivered");
+    assert_eq!(f.status_of(id, "carl@two.test").await, "delivered");
+}
+
 #[tokio::test]
 async fn local_copy_to_own_mailbox_dedupes() {
     let f = Fixture::new().await;
