@@ -1526,6 +1526,9 @@ impl MailRepository {
         let Some(id) = id else {
             return Ok(false);
         };
+        if !crate::zaca_mail_send_only::takes_mail_here(&self.database, domain).await {
+            return Ok(false);
+        }
         Ok(self
             .domain_for_check(parse_id(&id)?)
             .await?
