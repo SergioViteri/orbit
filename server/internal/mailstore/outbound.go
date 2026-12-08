@@ -1546,6 +1546,9 @@ func (s *Store) IsLocalDomain(ctx context.Context, domain string) (bool, error) 
 	if err != nil {
 		return false, err
 	}
+	if !zacaTakesMailHere(ctx, s.database, domain) {
+		return false, nil
+	}
 	found, err := s.DomainForCheck(ctx, domainID)
 	if err != nil {
 		return false, err
