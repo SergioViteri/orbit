@@ -75,6 +75,73 @@ tiene como base la rama del 0004). Fusionarlos es juntar dos ficheros de 20 lín
 
 Orden de fusión: 0001, 0004, 0006 (tras el 0004, reapuntar su PR a la base), 0005, 0002.
 
+## Plan del 0002 (teamspaces privados) en Go — mapa hecho el 8-dic, sin código aún
+
+Rama a crear: `dev/go-0002-teamspaces-privados` desde `zaca-go`. El parche en Rust (73c8dac6 en `zaca`,
+`/usr/local/share/orbit-parches/0002-*.patch`) es la referencia: mismas decisiones (PROPUESTA.md D1-D10
+de `zaca`), mismo SQL. Lo que cambia es dónde vive cada cosa en Go:
+
+1. **Tablas** (`server/internal/platform/db/zaca_schema.go`, nuevo): `ZacaSchemaSQL(backend) string` con el
+   DDL del Rust (`crates/platform/src/db/zaca_schema.rs`: zaca_teamspace_private y zaca_teamspace_members,
+   INTEGER en SQLite / BIGINT en Postgres) y `ZacaEnsureSchema(ctx, d)`. Hunk de UNA línea al final de
+   `Runner.Run` (`platform/db/migrate.go:143`, cambiar `return nil` por `return ZacaEnsureSchema(ctx, d)`):
+   lo ejecutan el servidor, la CLI y `testdb` (todos pasan por `Run`). Y la restauración Postgres
+   (`platform/backup/postgres.go:309-316`) NO pasa por `Run` y compara tablas con el catálogo: tras el
+   bucle que reaplica migraciones, `exec(db.ZacaSchemaSQL(db.Postgres))` (3 líneas).
+2. **Predicado único** en la capa 3, `server/internal/access/zaca_teamspaces.go` (nuevo): `pages` importa
+   `databases`, `pagefiles` y `collab`, así que no puede vivir en `pages`. Portar de
+   `apps/server/src/repositories/zaca_teamspaces.rs`: `ZacaSeesTeamspaceSQL(teamspaceSQL, workspaceSQL,
+   userSQL)`, `ZacaVisiblePagesSQL(userSQL)` (nunca NULL, ver D8), `ZacaPageInOpenPlaceSQL(alias, userSQL)`,
+   `ZacaTeamspaceUsable(ctx, q db.Querier, ws, ts, user) (bool, error)`, `ZacaUserSeesPage(ctx, q, page, user)`.
+   Estilo: como `access.UserSeesProjectSQL` (`access/access.go:253`). Los parámetros van como texto SQL
+   (`"$3"` o una columna), así sirve también para `notifications.recipient_user_id`.
+3. **Sustituir las copias del predicado** `(pages.teamspace_id IS NOT NULL OR pages.owner_id = $n)`:
+   - `pages/model.go:55` `Visible(param)` → cuerpo `access.ZacaVisiblePagesSQL(fmt.Sprintf("$%d", param))`
+     (añadir import `access`; lo usan 22 consultas de pages, pagecomments:356 y pageexport).
+   - `pagefiles/pagefiles.go:83` `visible()` y `databases/relations.go:27` `readable()` (sin import `access`:
+     añadirlo); `databases/databases.go:257` `pageInTx` (inline, $3; es la puerta de TODA base y fila).
+   - `notion/import.go:790` y `obsidian/import.go:768` (raíces de la importación, $3).
+   - `tasks/social_notifications.go:58` (columna `notifications.recipient_user_id`, no un $).
+   - `collab/socket.go:463` `checkAccess`, escrito al revés: `WHEN teamspace_id IS NULL AND owner_id IS
+     DISTINCT FROM $2 THEN 1` → `WHEN NOT <ZacaVisiblePagesSQL("$2")> THEN 1` (el predicado nunca es NULL).
+   - `pages/trash.go:135` `emptyTrashRoots` y `:220` `checkPurgeable`: `($3 = 1 AND teamspace_id IS NOT NULL)`
+     → añadir `AND ZacaSeesTeamspaceSQL("pages.teamspace_id","pages.workspace_id","$2")` (D9: el permiso de
+     purgar no basta para ver lo privado).
+   - En Go, no en SQL: `pages/mentions.go:126-139` (`if ownerID != nil && *ownerID != recipient` → además
+     `ZacaUserSeesPage`), `pagecomments/store.go:409-428` `canSee`, `orbitimport/tasks.go:190` (casa
+     teamspace por nombre: oráculo aceptado en Rust), `workspacestorage/store.go:81` (nombres de ficheros,
+     D9), `workspaceexport/archive.go:476` (lista todos los teamspaces: filtrar, D9).
+   - `pageexport/load.go:132` es «solo páginas privadas»: no cambia. `push/inbox.go:30` confía en el filtro
+     de creación: no cambia.
+4. **Teamspaces** (`teamspaces/store.go`): campo `Private bool json:"private"` en `Teamspace` (:29), columna
+   `(SELECT COUNT(*) FROM zaca_teamspace_private zp WHERE zp.teamspace_id = teamspaces.id)` en `columns`
+   (:26) y en `scan` (:394); `ordered` (:329, llamado en :87 Teamspaces y :232 Move) recibe el usuario y
+   filtra con `ZacaSeesTeamspaceSQL("teamspaces.id","teamspaces.workspace_id",…)`; `is_default` sigue
+   siendo la primera fila (D4: el por defecto nunca es privado, así que la primera es visible para todos).
+   `Update/Move/Delete` (:142/:205/:268) exigen verlo (404). `resolveSpace` (`pages/helpers.go:109`)
+   usa `teamspaces.Exists`: cambiar por `ZacaTeamspaceUsable`. D4 (`refuse_private_default`) en poner
+   privado, mover y borrar.
+5. **Rutas nuevas**: `teamspaces/zaca_store.go` + `teamspaces/zaca_routes.go` (access GET|PUT, members
+   POST|DELETE, mismos cuerpos que el Rust) registradas con `r.HandleUndocumented(...)` (así no las pide
+   `TestRoutesMatchOpenAPI`, `app/openapi_test.go:25`) desde un mount propio `app/mount_zaca_teamspaces.go`
+   (cero hunks en el router de upstream). Patrón de handler: `server/PORTING.md`.
+6. **Tests**: `server/internal/app/zaca_teamspaces_test.go` (package app): `Build(ctx, testConfig(t),
+   Options{Version:"0.0.0-test", Frontend: fstest.MapFS{}})` + `server.Handler()` + `testdb.User/Workspace/
+   Member/Session(t, server.Database(), …)` (testConfig está en `app/lifecycle_test.go:73`; solo SQLite).
+   El test del `Zaca-Prueba`, `TestZacaPrivateTeamspaceHidesEverythingFromANonMember`, pone el teamspace en
+   privado con SQL (`CREATE TABLE IF NOT EXISTS zaca_teamspace_private …; INSERT …`) y no con las rutas
+   nuevas, para que compile sobre upstream y falle ahí (la página se ve). El test de fugas recorre
+   `Router.Routes()` + `mcp/tools.json` + el socket (`collab/socket_test.go:257` como modelo), como el Rust.
+   `testdb.Workspace` NO crea teamspace por defecto (ver `pages/pages_test.go:67-100`).
+7. **Web**: la parte web del parche en Rust aplica limpia sobre zaca-go
+   (`git apply --include='apps/web/*' /usr/local/share/orbit-parches/0002-teamspaces-privados.patch`).
+   Comprobar con bun (el worktree no tiene node_modules: `bun install --frozen-lockfile` o enlazar los de
+   `/home/ag-dev/webs/orbit`).
+8. **Guardia** `zaca/guardia-docs.sh`: reescribir el awk para Go (funciones `^func `, ficheros `*.go` de
+   `server/internal`, sin `_test.go`), marcas nuevas (`Visible(`, `ZacaVisiblePagesSQL`, `ZacaSeesTeamspaceSQL`,
+   `ZacaTeamspaceUsable`, `ZacaUserSeesPage`, `readable(`, `visible(`), y regenerar la lista blanca con
+   `--volcar` revisando una a una. PROPUESTA.md y ZACA-CHANGES.md: actualizar rutas y nombres.
+
 ## Cómo se prueba aquí (fleet, sin Docker)
 
 - Go 1.26.8 en `/usr/bin/go`; `go build ./server/...` tarda ~1 min la primera vez.
