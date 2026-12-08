@@ -1128,7 +1128,7 @@ func (s *Store) SendReadiness(ctx context.Context, domainID id.ID, mailboxID *id
 	if domain.Status != DomainStatusVerified {
 		return SendReadiness{Reason: NotReadyDomainUnverified}, nil
 	}
-	if domain.Report == nil || domain.Report.Mx != RecordOk {
+	if (domain.Report == nil || domain.Report.Mx != RecordOk) && !zacaIsSendOnly(ctx, s.database, domain.Name) {
 		return SendReadiness{Reason: NotReadyInboundNotLive}, nil
 	}
 	var active int64
