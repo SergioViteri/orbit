@@ -836,6 +836,7 @@ func (s *Store) UpdateThreads(ctx context.Context, workspaceID, userID id.ID, th
 
 	changed := []id.ID{}
 	mailboxes := map[string]struct{}{}
+	var zacaLessons []zacaLesson
 	for _, threadID := range sortedIDs(threadIDs) {
 		var mailboxID, folder string
 		var lastMessageAt int64
@@ -852,6 +853,9 @@ func (s *Store) UpdateThreads(ctx context.Context, workspaceID, userID id.ID, th
 		key := threadID.String()
 		if err := moveThread(ctx, tx, key, folder, change, now); err != nil {
 			return nil, err
+		}
+		if lesson, ok := zacaRspamdLesson(key, folder, change); ok {
+			zacaLessons = append(zacaLessons, lesson)
 		}
 		if change.Read != nil {
 			var lastRead *int64
@@ -908,6 +912,7 @@ func (s *Store) UpdateThreads(ctx context.Context, workspaceID, userID id.ID, th
 	if err := tx.Commit(); err != nil {
 		return nil, err
 	}
+	s.zacaTeachRspamd(zacaLessons)
 
 	var events []live.NewEvent
 	for _, thread := range threads {
