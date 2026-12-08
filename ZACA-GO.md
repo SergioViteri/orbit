@@ -67,7 +67,7 @@ tiene como base la rama del 0004). Fusionarlos es juntar dos ficheros de 20 lín
 | Parche | Estado | PR | Notas |
 |---|---|---|---|
 | 0001 buscador-titulo-primero | **hecho** (8-dic) | [#5](https://github.com/SergioViteri/orbit/pull/5) | dos hunks en el ORDER BY de `pages/search.go` |
-| 0002 teamspaces-privados | **hecho** (8-dic), con 2 pendientes | [#9](https://github.com/SergioViteri/orbit/pull/9) | filtro, tablas, rutas, web, test de fugas (rutas) y guardia; pendientes abajo |
+| 0002 teamspaces-privados | **hecho** (8-dic), con 1 pendiente | [#9](https://github.com/SergioViteri/orbit/pull/9) | filtro, tablas, rutas, web, test de fugas (rutas) y guardia; pendientes abajo |
 | 0003 aviso-falso-segundo-plano | **QUITAR** (D3) | | ya en upstream 743fc2ef |
 | 0004 remitente-solo-envio | **hecho** (8-dic) | [#6](https://github.com/SergioViteri/orbit/pull/6) | `mailstore/zaca_send_only.go`, 1 hunk en SendReadiness |
 | 0005 spam-del-relay | **hecho** (8-dic) | [#8](https://github.com/SergioViteri/orbit/pull/8) | `mailstore/zaca_relay_spam.go`, `zaca_rspamd.go`; el controlador se lee del entorno en cada movimiento (D5) |
@@ -75,8 +75,7 @@ tiene como base la rama del 0004). Fusionarlos es juntar dos ficheros de 20 lín
 
 Orden de fusión: 0001, 0004, 0006 (tras el 0004, reapuntar su PR a la base), 0005, 0002.
 
-Pendientes del porte (no bloquean revisar los PR): los dos del 0002 (D6: sondas MCP y socket en el test de
-fugas; D7: revisar las 40 funciones «REVISAR:» de `zaca/guardia-docs.lista`).
+Pendiente del porte (no bloquea revisar los PR): el del 0002 (D6: sondas MCP y socket en el test de fugas).
 
 ## Estado del 0002 (teamspaces privados) tras el PR #9 — 8-dic
 
@@ -103,9 +102,13 @@ test.
 `^func (recv)? Nombre`, método = su nombre sin receptor). 154 funciones leen tablas de docs; 35 pasan por el
 filtro. La lista (`zaca/guardia-docs.lista`, 119 entradas) se generó con `--volcar` y un postproceso: si una
 función del mismo nombre (sin guiones, minúsculas) estaba en la lista revisada del Rust (2-dic) con un único
-motivo, hereda ese motivo marcado «(del Rust)»; las 40 restantes quedan «REVISAR:». **Pendiente: revisar
-esas 40** (y confirmar las heredadas). Mientras, la guardia cumple su función principal: una función NUEVA de
-upstream que lea docs sin filtro hace fallar el ensayo.
+motivo, hereda ese motivo marcado «(del Rust)»; las 40 restantes se revisaron una a una el mismo 8-dic
+(subagente de lectura + comprobación de llamadores): ninguna fuga; dos son código muerto de upstream
+(`databases/templates.go::IsTemplate`, `teamspaces/store.go::Exists`, que se dejan para no añadir hunks) y
+`pages/versions.go::Versions` era un falso positivo (filtra con `requireVisiblePage(`, marcador añadido a la
+guardia). Lista final: 118 entradas, 0 «REVISAR». Tres oráculos menores aceptados, como en el Rust: el total
+de páginas del trial (billing) cuenta las privadas; el 409 `project_has_teamspace` y el 422
+`teamspace_default_private` revelan que existe un teamspace (quizá privado) sin decir nada de sus páginas.
 
 ### D8. Rutas nuevas como `HandleUndocumented`, errores en `teamspaces/routes.go`
 
