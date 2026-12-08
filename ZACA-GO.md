@@ -67,7 +67,7 @@ tiene como base la rama del 0004). Fusionarlos es juntar dos ficheros de 20 lín
 | Parche | Estado | PR | Notas |
 |---|---|---|---|
 | 0001 buscador-titulo-primero | **hecho** (8-dic) | [#5](https://github.com/SergioViteri/orbit/pull/5) | dos hunks en el ORDER BY de `pages/search.go` |
-| 0002 teamspaces-privados | **hecho** (8-dic), con 1 pendiente | [#9](https://github.com/SergioViteri/orbit/pull/9) | filtro, tablas, rutas, web, test de fugas (rutas) y guardia; pendientes abajo |
+| 0002 teamspaces-privados | **hecho** (8-dic) | [#9](https://github.com/SergioViteri/orbit/pull/9) | filtro, tablas, rutas, web, test de fugas (rutas) y guardia; pendientes abajo |
 | 0003 aviso-falso-segundo-plano | **QUITAR** (D3) | | ya en upstream 743fc2ef |
 | 0004 remitente-solo-envio | **hecho** (8-dic) | [#6](https://github.com/SergioViteri/orbit/pull/6) | `mailstore/zaca_send_only.go`, 1 hunk en SendReadiness |
 | 0005 spam-del-relay | **hecho** (8-dic) | [#8](https://github.com/SergioViteri/orbit/pull/8) | `mailstore/zaca_relay_spam.go`, `zaca_rspamd.go`; el controlador se lee del entorno en cada movimiento (D5) |
@@ -75,14 +75,15 @@ tiene como base la rama del 0004). Fusionarlos es juntar dos ficheros de 20 lín
 
 Orden de fusión: 0001, 0004, 0006 (tras el 0004, reapuntar su PR a la base), 0005, 0002.
 
-Pendiente del porte (no bloquea revisar los PR): el del 0002 (D6: sondas MCP y socket en el test de fugas).
+Pendientes del porte: ninguno por parte del dev. Queda lo del Orquestador: adaptar orbit-ctl a Go (D1), poner
+`zaca` sobre el main en Go, reapuntar los PR y quitar el 0003 (D3).
 
 ## Estado del 0002 (teamspaces privados) tras el PR #9 — 8-dic
 
 Hecho tal como dice el plan de abajo (que sigue valiendo como índice de dónde está cada pieza), con estas
 diferencias y decisiones:
 
-### D6. El test de fugas en Go enumera `Router.Routes()`, no el OpenAPI, y aún no sondea MCP ni el socket
+### D6. El test de fugas en Go enumera `Router.Routes()` (no el OpenAPI), las 87 herramientas MCP y el socket
 
 `TestZacaNoRouteLeaksAPrivateTeamspaceToANonMember` (`app/zaca_teamspaces_test.go`) llama como Bob (miembro
 del workspace, no del teamspace) a TODAS las rutas registradas (1073 llamadas: GET/DELETE sin cuerpo;
@@ -91,10 +92,15 @@ base de datos y la página en papelera, y falla nombrando la ruta si vuelve la m
 rutas cuya ruta casa `auth|session|logout|leave|password|credential`: una de ellas cierra la sesión de Bob y
 todo lo que viene después sería un 401 sin sondear (pasó: 584 × 401). Sube los topes del limitador de
 peticiones en la config del test (si no, 429 a partir de la 60.ª llamada). Cada petición lleva un contexto de
-3 s por si una ruta espera o emite en streaming. **Pendiente**: las herramientas MCP (`tools/list` +
-`tools/call` con los ids) y el socket de coedición (modelo: `collab/socket_test.go:257`), que el Rust sí
-sondeaba. El hunk de `collab/socket.go` (`WHEN NOT <ZacaVisiblePagesSQL("$2")> THEN 1`) está puesto; falta su
-test.
+3 s por si una ruta espera o emite en streaming. Después sondea MCP: `tools/list` y un `tools/call` por
+herramienta (87) con los ids reales como argumentos, como Bob, con un API token insertado a mano en
+`api_tokens` (un miembro no puede emitirse tokens: `api_tokens.manage` es de owner/admin; el hash es el
+mismo sha256 del store) y con `Host` = `PublicOrigin` (el MCP lo exige); el control es `list_docs {}` sin
+error. Y el socket de coedición (`httptest.NewServer` + gorilla `Dial` con `Authorization: Bearer <sesión>`,
+`?v=1&epoch=<collab_epoch>`): Alice entra (control) y Bob tiene que ser rechazado. El detector es la marca
+seguida del resto del título (`ZACAMARK secreto|tabla|papelera`), para que el eco de un argumento de búsqueda
+no cuente. Sobre upstream el test cae por las rutas Y por MCP (`list_docs`, `get_doc`, `get_database`,
+`list_doc_trash`, `search_docs`); con el parche, nada.
 
 ### D7. La lista blanca de la guardia hereda motivos del Rust por nombre de función
 
