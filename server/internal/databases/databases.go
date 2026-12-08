@@ -254,7 +254,7 @@ func (p databasePage) space(actorID id.ID) pageSpace {
 func pageInTx(ctx context.Context, q db.Querier, workspaceID, pageID, actorID id.ID) (databasePage, error) {
 	var page databasePage
 	err := q.QueryRowContext(ctx, "SELECT id, title, icon, kind, locked_at, parent_id, teamspace_id FROM pages "+
-		"WHERE id = $1 AND workspace_id = $2 AND (pages.teamspace_id IS NOT NULL OR pages.owner_id = $3) "+
+		"WHERE id = $1 AND workspace_id = $2 AND "+access.ZacaVisiblePagesSQL("$3")+" "+
 		"AND deleted_at IS NULL", pageID, workspaceID, actorID).
 		Scan(&page.ID, &page.Title, &page.Icon, &page.Kind, &page.LockedAt, &page.ParentID, &page.TeamspaceID)
 	if errors.Is(err, sql.ErrNoRows) {
