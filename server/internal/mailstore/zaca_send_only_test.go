@@ -49,3 +49,32 @@ func TestZacaSendOnlyDomainSendsWithoutInbound(t *testing.T) {
 		}
 	})
 }
+
+// Zacatrus patch: a send-only domain keeps its mailboxes at the other provider, so mail to it goes by the route
+// even with its MX right (IsLocalDomain is false). Without the row the same domain stays local, as upstream.
+func TestZacaSendOnlyDomainIsNotLocal(t *testing.T) {
+	testdb.EachBackend(t, func(t *testing.T, database *db.Database) {
+		f := newS1Fixture(t, database)
+		domain := f.domain(f.first, "zacatrus.test")
+		f.verified(domain)
+		local := func() bool {
+			ok, err := f.store.IsLocalDomain(f.ctx, "zacatrus.test")
+			if err != nil {
+				t.Fatal(err)
+			}
+			return ok
+		}
+		if !local() {
+			t.Fatal("without the row the domain is local, as in upstream")
+		}
+		f.exec("CREATE TABLE IF NOT EXISTS zaca_mail_send_only (name TEXT PRIMARY KEY)")
+		f.exec("INSERT INTO zaca_mail_send_only (name) VALUES ('another.test')")
+		if !local() {
+			t.Fatal("another domain does not count")
+		}
+		f.exec("INSERT INTO zaca_mail_send_only (name) VALUES ('zacatrus.test')")
+		if local() {
+			t.Fatal("a send-only domain is not local: its recipients go by the route")
+		}
+	})
+}
