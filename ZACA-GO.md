@@ -67,7 +67,7 @@ tiene como base la rama del 0004). Fusionarlos es juntar dos ficheros de 20 lín
 | Parche | Estado | PR | Notas |
 |---|---|---|---|
 | 0001 buscador-titulo-primero | **hecho** (8-dic) | [#5](https://github.com/SergioViteri/orbit/pull/5) | dos hunks en el ORDER BY de `pages/search.go` |
-| 0002 teamspaces-privados | en curso | | el grande: filtro, tablas, rutas, web, test de fugas y guardia (plan abajo) |
+| 0002 teamspaces-privados | **hecho** (8-dic), con 2 pendientes | [#9](https://github.com/SergioViteri/orbit/pull/9) | filtro, tablas, rutas, web, test de fugas (rutas) y guardia; pendientes abajo |
 | 0003 aviso-falso-segundo-plano | **QUITAR** (D3) | | ya en upstream 743fc2ef |
 | 0004 remitente-solo-envio | **hecho** (8-dic) | [#6](https://github.com/SergioViteri/orbit/pull/6) | `mailstore/zaca_send_only.go`, 1 hunk en SendReadiness |
 | 0005 spam-del-relay | **hecho** (8-dic) | [#8](https://github.com/SergioViteri/orbit/pull/8) | `mailstore/zaca_relay_spam.go`, `zaca_rspamd.go`; el controlador se lee del entorno en cada movimiento (D5) |
@@ -75,7 +75,50 @@ tiene como base la rama del 0004). Fusionarlos es juntar dos ficheros de 20 lín
 
 Orden de fusión: 0001, 0004, 0006 (tras el 0004, reapuntar su PR a la base), 0005, 0002.
 
-## Plan del 0002 (teamspaces privados) en Go — mapa hecho el 8-dic, sin código aún
+Pendientes del porte (no bloquean revisar los PR): los dos del 0002 (D6: sondas MCP y socket en el test de
+fugas; D7: revisar las 40 funciones «REVISAR:» de `zaca/guardia-docs.lista`).
+
+## Estado del 0002 (teamspaces privados) tras el PR #9 — 8-dic
+
+Hecho tal como dice el plan de abajo (que sigue valiendo como índice de dónde está cada pieza), con estas
+diferencias y decisiones:
+
+### D6. El test de fugas en Go enumera `Router.Routes()`, no el OpenAPI, y aún no sondea MCP ni el socket
+
+`TestZacaNoRouteLeaksAPrivateTeamspaceToANonMember` (`app/zaca_teamspaces_test.go`) llama como Bob (miembro
+del workspace, no del teamspace) a TODAS las rutas registradas (1073 llamadas: GET/DELETE sin cuerpo;
+POST/PUT/PATCH con `{}` y con un cuerpo rico en ids y la marca) con los ids reales de la página privada, la
+base de datos y la página en papelera, y falla nombrando la ruta si vuelve la marca `ZACAMARK`. Excluye las
+rutas cuya ruta casa `auth|session|logout|leave|password|credential`: una de ellas cierra la sesión de Bob y
+todo lo que viene después sería un 401 sin sondear (pasó: 584 × 401). Sube los topes del limitador de
+peticiones en la config del test (si no, 429 a partir de la 60.ª llamada). Cada petición lleva un contexto de
+3 s por si una ruta espera o emite en streaming. **Pendiente**: las herramientas MCP (`tools/list` +
+`tools/call` con los ids) y el socket de coedición (modelo: `collab/socket_test.go:257`), que el Rust sí
+sondeaba. El hunk de `collab/socket.go` (`WHEN NOT <ZacaVisiblePagesSQL("$2")> THEN 1`) está puesto; falta su
+test.
+
+### D7. La lista blanca de la guardia hereda motivos del Rust por nombre de función
+
+`zaca/guardia-docs.sh` es el mismo bash+awk adaptado a Go (`server/internal`, `*.go` sin `_test.go`, funciones
+`^func (recv)? Nombre`, método = su nombre sin receptor). 154 funciones leen tablas de docs; 35 pasan por el
+filtro. La lista (`zaca/guardia-docs.lista`, 119 entradas) se generó con `--volcar` y un postproceso: si una
+función del mismo nombre (sin guiones, minúsculas) estaba en la lista revisada del Rust (2-dic) con un único
+motivo, hereda ese motivo marcado «(del Rust)»; las 40 restantes quedan «REVISAR:». **Pendiente: revisar
+esas 40** (y confirmar las heredadas). Mientras, la guardia cumple su función principal: una función NUEVA de
+upstream que lea docs sin filtro hace fallar el ensayo.
+
+### D8. Rutas nuevas como `HandleUndocumented`, errores en `teamspaces/routes.go`
+
+Las cuatro rutas (`GET|PUT …/teamspaces/{id}/access`, `POST …/members`, `DELETE …/members/{user_id}`) van en
+`teamspaces/zaca_routes.go` con un mount propio; el único hunk en `routes.go` es el `case ErrPrivateDefault`
+de `problem()`, porque Move y Delete de upstream también pueden dejar privado el por defecto (422
+`teamspace_default_private`). `ErrInvalidMember` → 422 `validation` sobre `user_id`, como el Rust.
+
+Cómo se validó (fleet, SQLite): los dos tests pasan con el parche; sobre un worktree limpio de `zaca-go` +
+solo el `_test.go` compilan y FALLAN. `go test` de los 16 paquetes tocados en verde; `go vet`/`gofmt` limpios;
+web `bun test src/features/docs/zaca` 11 pass y `tsc --noEmit` limpio; marca 5 veces en el binario.
+
+## Plan del 0002 (teamspaces privados) en Go — mapa hecho el 8-dic (el código sigue este mapa)
 
 Rama a crear: `dev/go-0002-teamspaces-privados` desde `zaca-go`. El parche en Rust (73c8dac6 en `zaca`,
 `/usr/local/share/orbit-parches/0002-*.patch`) es la referencia: mismas decisiones (PROPUESTA.md D1-D10
