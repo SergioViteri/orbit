@@ -268,6 +268,9 @@ func (s *Store) Ingest(ctx context.Context, receiptID id.ID, now timestamp.Milli
 	if json.Unmarshal([]byte(receipt.auth), &auth) == nil {
 		reason = spamReason(auth)
 	}
+	if reason == "" && zacaRelaySpam(raw) {
+		reason = "dmarc_fail"
+	}
 
 	workspaceID := receipt.workspaceID
 	tx, err := s.database.WorkspaceTransaction(ctx, workspaceID.String())
