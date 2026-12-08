@@ -9,6 +9,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/coollabsio/orbit/server/internal/access"
 
 	"github.com/coollabsio/orbit/server/internal/collab/doc"
 	"github.com/coollabsio/orbit/server/internal/platform/db"
@@ -53,7 +54,7 @@ const (
 
 // Visible is teamspace pages plus the caller's private pages; it binds the caller's user id at placeholder param.
 func Visible(param int) string {
-	return fmt.Sprintf("(pages.teamspace_id IS NOT NULL OR pages.owner_id = $%d)", param)
+	return access.ZacaVisiblePagesSQL(fmt.Sprintf("$%d", param))
 }
 
 // JSONTextArray is the SELECT of the strings in the JSON text array bound at placeholder param (json_text_array).

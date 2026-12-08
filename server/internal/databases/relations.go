@@ -14,6 +14,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"github.com/coollabsio/orbit/server/internal/access"
 	"strings"
 
 	"github.com/coollabsio/orbit/server/internal/platform/id"
@@ -25,7 +26,7 @@ const MaxLinks = MaxCellItems
 
 // readable is the pages the reader can read: teamspace pages and the reader's private pages (binds the reader).
 func readable(param int) string {
-	return fmt.Sprintf("(pages.teamspace_id IS NOT NULL OR pages.owner_id = $%d)", param)
+	return access.ZacaVisiblePagesSQL(fmt.Sprintf("$%d", param))
 }
 
 func (c RelationConfig) stored() RelationConfig {

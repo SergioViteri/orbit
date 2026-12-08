@@ -314,6 +314,9 @@ func restorePostgres(ctx context.Context, conn *pgx.Conn, directory string, sche
 			}
 		}
 	}
+	if err := exec(db.ZacaSchemaSQL(db.Postgres)); err != nil {
+		return fail(err)
+	}
 	tables, err := listTables(ctx, tx)
 	if err != nil {
 		return fail(err)

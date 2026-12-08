@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/coollabsio/orbit/server/internal/access"
 	"strings"
 
 	"github.com/coollabsio/orbit/server/internal/audit"
@@ -81,7 +82,7 @@ func HasFile(ctx context.Context, q db.Querier, workspaceID, pageID, fileID id.I
 
 // visible: teamspace pages plus the caller's private pages; binds the caller at param.
 func visible(param int) string {
-	return fmt.Sprintf("(pages.teamspace_id IS NOT NULL OR pages.owner_id = $%d)", param)
+	return access.ZacaVisiblePagesSQL(fmt.Sprintf("$%d", param))
 }
 
 // Store is PageFileRepository.

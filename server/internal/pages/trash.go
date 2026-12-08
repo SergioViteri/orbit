@@ -132,7 +132,8 @@ func (s *Store) emptyTrashRoots(ctx context.Context, workspaceID, actorID id.ID,
 		return TrashEmptied{}, err
 	}
 	roots, err := queryIDs(ctx, s.db.Pool(), "SELECT id FROM pages WHERE workspace_id = $1 AND deleted_at IS NOT NULL "+
-		"AND trashed_with = id AND (owner_id = $2 OR ($3 = 1 AND teamspace_id IS NOT NULL)) "+
+		"AND trashed_with = id AND (owner_id = $2 OR ($3 = 1 AND teamspace_id IS NOT NULL AND "+
+		access.ZacaSeesTeamspaceSQL("pages.teamspace_id", "pages.workspace_id", "$2")+")) "+
 		"ORDER BY deleted_at, id", workspaceID, actorID, boolInt(actor.CanPurgePage(false)))
 	if err != nil {
 		return TrashEmptied{}, err
@@ -217,7 +218,8 @@ func checkPurgeable(ctx context.Context, tx *sql.Tx, workspaceID, root, actorID 
 		var found int64
 		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM pages WHERE id = $1 AND workspace_id = $2 "+
 			"AND deleted_at IS NOT NULL AND trashed_with = id "+
-			"AND (owner_id = $3 OR ($4 = 1 AND teamspace_id IS NOT NULL))",
+			"AND (owner_id = $3 OR ($4 = 1 AND teamspace_id IS NOT NULL AND "+
+			access.ZacaSeesTeamspaceSQL("pages.teamspace_id", "pages.workspace_id", "$3")+"))",
 			root, workspaceID, actorID, boolInt(actor.CanPurgePage(false))).Scan(&found); err != nil {
 			return err
 		}
