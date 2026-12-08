@@ -14,8 +14,9 @@ import (
 
 // Search is full-text search (FTS5 on SQLite, tsvector on Postgres; migrations 0027 and 0083) over the titles,
 // body text and property values of live pages the caller can see. Every word must match (the last one as a
-// prefix); case and diacritics are ignored. Ranked by BM25 with title matches weighted 10x and property values
-// 2x body matches.
+// prefix); case and diacritics are ignored. Pages whose title holds every word come first (Zacatrus patch: BM25
+// normalizes by the length of the whole row, so a long body buried them); then ranked by BM25 with title matches
+// weighted 10x and property values 2x body matches.
 func (s *Store) Search(ctx context.Context, workspaceID, actorID id.ID, query string) (Search, error) {
 	if _, err := access.Require(ctx, s.db.Pool(), workspaceID, actorID); err != nil {
 		return Search{}, err
@@ -49,7 +50,8 @@ func (s *Store) Search(ctx context.Context, workspaceID, actorID id.ID, query st
 			"LEFT JOIN pages AS parent ON parent.id = pages.parent_id AND parent.kind = 'database' " +
 			"WHERE page_search.search_vector @@ q.query " +
 			"AND pages.workspace_id = $3 AND pages.deleted_at IS NULL AND " + Visible(4) + " AND " + NotTemplate + " " +
-			"ORDER BY ts_rank('{0, 0.2, 0.1, 1}', page_search.search_vector, q.query) DESC, " +
+			"ORDER BY (ts_filter(page_search.search_vector, '{a}') @@ q.query) DESC, " +
+			"ts_rank('{0, 0.2, 0.1, 1}', page_search.search_vector, q.query) DESC, " +
 			"pages.updated_at DESC, pages.id DESC LIMIT $5"
 	} else {
 		sqlText = "SELECT pages.id AS id, pages.parent_id AS parent_id, pages.teamspace_id AS teamspace_id, " +
@@ -65,7 +67,9 @@ func (s *Store) Search(ctx context.Context, workspaceID, actorID id.ID, query st
 			"LEFT JOIN pages AS parent ON parent.id = pages.parent_id AND parent.kind = 'database' " +
 			"WHERE page_search MATCH $2 AND pages.workspace_id = $3 AND pages.deleted_at IS NULL " +
 			"AND " + Visible(4) + " AND " + NotTemplate + " " +
-			"ORDER BY bm25(page_search, 10.0, 1.0, 2.0), pages.updated_at DESC, pages.id DESC LIMIT $5"
+			"ORDER BY (page_search.rowid IN (SELECT rowid FROM page_search " +
+			"WHERE page_search MATCH 'title : (' || $2 || ')')) DESC, " +
+			"bm25(page_search, 10.0, 1.0, 2.0), pages.updated_at DESC, pages.id DESC LIMIT $5"
 	}
 	rows, err := s.db.Pool().QueryContext(ctx, sqlText, int64(snippetTokens), expression, workspaceID, actorID,
 		int64(searchLimit))
