@@ -7,7 +7,7 @@ las decisiones tomadas; lo lee la sesión siguiente antes de tocar nada.
 
 ## Dónde está cada cosa
 
-- **Rama base: `zaca-go`** (fork SergioViteri/orbit) = `upstream/main` en Go (b1d05f4f, 7-dic-2026)
+- **Rama base: `zaca-go`** (fork SergioViteri/orbit) = `upstream/main` en Go (051fba0f, 10-dic-2026, fusionado el 11-dic; antes b1d05f4f)
   + este fichero. Árbol de trabajo en fleet: `/home/ag-dev/webs/orbit-go` (worktree del repo
   `/home/ag-dev/webs/orbit`, que sigue en Rust para consultar los parches viejos).
 - **Un PR de UN commit por parche, contra `zaca-go`**, desde ramas `dev/go-000N-<slug>`. Cuando el
@@ -67,7 +67,7 @@ tiene como base la rama del 0004). Fusionarlos es juntar dos ficheros de 20 lín
 | Parche | Estado | PR | Notas |
 |---|---|---|---|
 | 0001 buscador-titulo-primero | **hecho** (8-dic) | [#5](https://github.com/SergioViteri/orbit/pull/5) | dos hunks en el ORDER BY de `pages/search.go` |
-| 0002 teamspaces-privados | **hecho** (8-dic) | [#9](https://github.com/SergioViteri/orbit/pull/9) | filtro, tablas, rutas, web, test de fugas (rutas) y guardia; pendientes abajo |
+| 0002 teamspaces-privados | **hecho** (8-dic), **rehecho sobre 051fba0f** (11-dic) | [#9](https://github.com/SergioViteri/orbit/pull/9) cerrado → [#10](https://github.com/SergioViteri/orbit/pull/10) | filtro, tablas, rutas, web, test de fugas (rutas, MCP, socket) y guardia; lo del 11-dic abajo |
 | 0003 aviso-falso-segundo-plano | **QUITAR** (D3) | | ya en upstream 743fc2ef |
 | 0004 remitente-solo-envio | **hecho** (8-dic) | [#6](https://github.com/SergioViteri/orbit/pull/6) | `mailstore/zaca_send_only.go`, 1 hunk en SendReadiness |
 | 0005 spam-del-relay | **hecho** (8-dic) | [#8](https://github.com/SergioViteri/orbit/pull/8) | `mailstore/zaca_relay_spam.go`, `zaca_rspamd.go`; el controlador se lee del entorno en cada movimiento (D5) |
@@ -77,6 +77,71 @@ Orden de fusión: 0001, 0004, 0006 (tras el 0004, reapuntar su PR a la base), 00
 
 Pendientes del porte: ninguno por parte del dev. Queda lo del Orquestador: adaptar orbit-ctl a Go (D1), poner
 `zaca` sobre el main en Go, reapuntar los PR y quitar el 0003 (D3).
+
+## Rehecho del 0002 sobre upstream 051fba0f (PR #211 y #212 de upstream) — 11-dic
+
+Ficha: Notion «Orbit: upstream ha cambiado las bases de datos de docs y el parche de teamspaces privados (0002) no
+entra; hay que rehacerlo para poder actualizar». PR [#10](https://github.com/SergioViteri/orbit/pull/10) (rama
+`dev/go-0002-teamspaces-privados-2`, UN commit sobre 051fba0f; a `zaca-go` se le fusionó upstream/main para que el
+PR muestre solo ese commit). El PR #9 queda cerrado. El `.patch` de `/usr/local/share/orbit-parches` lo repone el
+Orquestador con `git format-patch -1` del commit del PR (sha256 nuevo dbeb0f5f…: la línea de `rehacer` deja de contar).
+
+Qué cambió upstream: las vistas se calculan en SQL (`databases/sql_query.go`, `planner.go`, `view_query.go`), filas
+paginadas (`POST …/query`, `GET …/rows/{row_id}`), un almacén de valores precalculados de rollups y fórmulas
+(`computed_store.go`, tablas `page_computed_*`, job `docs.computed_values`), claves de orden (`cells.go`, job
+`docs.cell_keys`), posiciones (`positions.go`) y copia por lotes de las filas de una base grande al duplicar
+(`pages/copy_rows.go`, job `docs.copy_rows`). El choque en sí era una línea (imports de `relations.go`: se quedan
+`slices` y `access`). La guardia encontró 47 funciones nuevas que leen tablas de docs sin el filtro; revisadas una a
+una (tres subagentes de lectura con comprobación de llamadores): 44 van a la lista blanca con su motivo (bloque
+fechado al final de `zaca/guardia-docs.lista`) y tres eran fugas de verdad:
+
+### D9. `links()` vuelve a `readable()`: upstream copió a mano el predicado viejo
+
+En #212 `relations.go::links()` pasó a consultar por lotes con `db.SqlBuilder` y escribió el predicado de upstream
+(`teamspace_id IS NOT NULL OR owner_id = actor`) dentro de la consulta, en vez de llamar a `readable()`. Con eso toda
+fila de teamspace privado contaba como legible: título e icono en `related_pages` de GET fila, POST query, MCP y API
+pública; rollups y fórmulas calculados sobre ellas; `templateValues` copiando enlaces privados. Arreglo: el actor es
+el bind `$1` y la consulta dice `CASE WHEN pages.owner_id = $1 OR readable(1)` (dos líneas; el `owner_id = $1`
+redundante es donde el builder escribe el bind, porque `PushBind` solo sabe escribir `$n` en el sitio). Regla para
+cada subida de upstream: `grep -rn 'teamspace_id IS NOT NULL' server/internal` sin `_test.go`; solo deben salir
+`pages/trash.go` (ya con `ZacaSeesTeamspaceSQL`), `pageexport/load.go:132` (solo privadas personales) y
+`positions.go` (`IS NULL`, espacio personal del actor). La guardia lo avisa también (`relations.go::links`).
+
+### D10. Una base de teamspace privado no es «abierta» para los valores precalculados (`ZacaTeamspaceOpenSQL`)
+
+Upstream guarda rollups y fórmulas calculados UNA vez (actor = id de la base) y los sirve a todo lector de la base;
+solo lo hace si la base destino de la relación es «abierta» (`computedTargets`: `open = teamspace_id IS NOT NULL`,
+o sea cualquier teamspace; una base privada personal nunca). Con teamspaces privados eso guardaba títulos de filas
+privadas en `page_computed_values`, `readStored` se los daba a cualquiera y el motor SQL filtraba, ordenaba y
+buscaba sobre ellos (oráculo). Arreglo: `access.ZacaTeamspaceOpenSQL(teamspaceSQL)` (nuevo: «el teamspace no está
+en zaca_teamspace_private»; `ZacaSeesTeamspaceSQL` se construye sobre él) y en `computedTargets`
+`open = space.Valid && open`. Efecto: esos rollups se calculan en directo, por lector, igual que upstream con las
+bases privadas personales (mismo `blocker.Reason` «related pages that some readers cannot read»), y lo guardado
+antes de poner privado un teamspace deja de servirse en el acto porque `storages()` ya no da la propiedad por
+almacenable (su huella no casa). Coste: una base grande con rollups hacia una base privada pierde el motor SQL en
+las vistas que ordenan o filtran por ellos (vuelven al motor en memoria, con el tope de upstream). Descartado:
+guardar valores por lector (reescribir el almacén de upstream).
+
+### D11. El job de copia de filas exige que el origen siga visible para quien duplicó
+
+`copyRowsBatch` corre en segundo plano (concurrencia 1 en el clúster) con `job.ActorID`, pero no volvía a mirar el
+origen: si alguien movía la base origen a un teamspace privado a medias, el job seguía vertiendo sus filas (también
+las nuevas) en la copia, que vive en el espacio de partida. Un hunk: la consulta de «origen vivo» lleva
+`AND ZacaVisiblePagesSQL("$3")` con el actor; si deja de verlo, el job termina en silencio (como cuando el origen se
+borra) y la copia queda incompleta. Upstream tiene la misma carrera con las páginas privadas personales; no se toca.
+
+Sigue aceptado (como en el Rust): `hidden_links` cuenta los enlaces a filas que el lector no ve (un número, sin
+título); `requireLink` no comprueba la página que aloja la vista enlazada (la base sí se abre con el actor).
+
+Tests: la Zaca-Prueba (`TestZacaPrivateTeamspaceHidesEverythingFromANonMember`) termina en
+`zacaRelationHidesPrivateRows`: base «Pedidos» en General con relación a «ZACAMARK tabla» en Ofi y un rollup
+`show_original` del título; Bob no ve «ZACAMARK secreto fila» ni en GET fila ni en POST query, en directo y tras
+`databases.NewStore(db).RunComputedValuesJob` (así se corre el job dentro del test, sin worker); Alice sí. Y
+`databases/zaca_computed_test.go` (`TestZacaARollupOverAPrivateTeamspaceIsNotStored`, paquete interno como los de
+upstream) copia el test de upstream de la base privada personal para un teamspace privado: motor en memoria, motivo
+exacto, 0 valores guardados. Sobre upstream limpio + solo los `_test.go` los dos compilan y fallan (la escena de la
+relación falla por sí sola, en las dos fases). Validación completa en el mensaje del commit del PR #10. Ensayo de los
+cinco parches en orden sobre 051fba0f (`git am -3`): entran, compila, guardia OK.
 
 ## Estado del 0002 (teamspaces privados) tras el PR #9 — 8-dic
 
