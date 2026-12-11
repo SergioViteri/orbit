@@ -59,6 +59,7 @@ import { useCollabSession } from '@/features/docs/collab/useCollabSession'
 import { useDocPageActions } from '@/features/docs/pageActions'
 import { downloadPageMarkdown, printPage } from '@/features/docs/pageExport'
 import { PRIVATE_SPACE, ancestorsOf, pageTitle, removeSubtree, spaceKey, spaceLabel, teamspaceSpace, type SpaceKey } from '@/features/docs/pageTree'
+import { isPrivateSpace } from '@/features/docs/zaca/teamspaceAccess'
 import type { MoveDestination } from '@/features/docs/useMovePageTo'
 import { dayLabel, timeOfDay } from '@/lib/format'
 import { threadCounts, usePageThreads } from '@/features/docs/comments/api'
@@ -852,7 +853,7 @@ export function DocEditor({ workspaceId, page, pages, teamspaces, onRequestTrash
               <nav className="flex min-w-0 items-center gap-1.5 overflow-hidden text-[0.8125rem] text-muted-foreground/70" aria-label="Page path">
                 <span className="flex min-w-0 shrink-0 items-center gap-1.5 max-[899px]:hidden" data-space-crumb={space}>
                   <span className="flex max-w-40 min-w-0 items-center gap-1">
-                    {space === PRIVATE_SPACE ? <Lock className="size-3.5 shrink-0" aria-hidden="true" /> : null}
+                    {space === PRIVATE_SPACE || isPrivateSpace(space, teamspaces) ? <Lock className="size-3.5 shrink-0" aria-hidden="true" /> : null}
                     <span className="truncate">{spaceLabel(space, teamspaces)}</span>
                   </span>
                   <span className="shrink-0">/</span>
@@ -961,7 +962,7 @@ export function DocEditor({ workspaceId, page, pages, teamspaces, onRequestTrash
                             disabled={target === space && !page.database_id}
                             onClick={() => onRequestMove(pageId, { kind: 'space', space: target })}
                           >
-                            {target === PRIVATE_SPACE ? <Lock className="size-[14px]" /> : <Users className="size-[14px]" />}
+                            {target === PRIVATE_SPACE || isPrivateSpace(target, teamspaces) ? <Lock className="size-[14px]" /> : <Users className="size-[14px]" />}
                             <span className="min-w-0 flex-1 truncate">{spaceLabel(target, teamspaces)}</span>
                             {target === space ? <Check className="size-[14px] text-muted-foreground" aria-label="Current space" /> : null}
                           </DropdownMenuItem>

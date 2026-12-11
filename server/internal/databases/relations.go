@@ -17,6 +17,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/coollabsio/orbit/server/internal/access"
 	"github.com/coollabsio/orbit/server/internal/platform/db"
 	"github.com/coollabsio/orbit/server/internal/platform/id"
 	"github.com/coollabsio/orbit/server/internal/platform/timestamp"
@@ -27,7 +28,7 @@ const MaxLinks = MaxCellItems
 
 // readable is the pages the reader can read: teamspace pages and the reader's private pages (binds the reader).
 func readable(param int) string {
-	return fmt.Sprintf("(pages.teamspace_id IS NOT NULL OR pages.owner_id = $%d)", param)
+	return access.ZacaVisiblePagesSQL(fmt.Sprintf("$%d", param))
 }
 
 func (c RelationConfig) stored() RelationConfig {
@@ -108,10 +109,11 @@ func links(ctx context.Context, tx *sql.Tx, actorID id.ID, config RelationConfig
 	}
 	var out []relationLink
 	for _, batch := range batches {
+		// actorID is bind $1: readable(1) is the reader's visibility (private teamspaces included).
 		query := db.NewSqlBuilder("SELECT page_relations." + side.mine + " AS row_id, pages.id AS page_id, " +
-			"pages.title AS title, pages.icon AS icon, CASE WHEN (pages.teamspace_id IS NOT NULL OR " +
-			"pages.owner_id = ").PushBind(actorID).Push(") THEN 1 ELSE 0 END AS readable FROM page_relations " +
-			"JOIN pages ON pages.id = page_relations." + side.other + " WHERE page_relations.property_id = ").
+			"pages.title AS title, pages.icon AS icon, CASE WHEN pages.owner_id = ").PushBind(actorID).
+			Push(" OR " + readable(1) + " THEN 1 ELSE 0 END AS readable FROM page_relations " +
+				"JOIN pages ON pages.id = page_relations." + side.other + " WHERE page_relations.property_id = ").
 			PushBind(side.key).Push(" AND pages.parent_id = ").PushBind(config.DatabaseID).
 			Push(" AND pages.deleted_at IS NULL AND " + notTemplate)
 		if batch != nil {

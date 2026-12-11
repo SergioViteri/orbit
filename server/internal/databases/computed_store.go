@@ -23,6 +23,7 @@ import (
 	"slices"
 	"time"
 
+	"github.com/coollabsio/orbit/server/internal/access"
 	"github.com/coollabsio/orbit/server/internal/platform/db"
 	"github.com/coollabsio/orbit/server/internal/platform/id"
 	"github.com/coollabsio/orbit/server/internal/platform/jobs"
@@ -116,8 +117,9 @@ func computedTargets(ctx context.Context, q db.Querier, properties []Property) (
 			continue
 		}
 		var space sql.NullString
-		err := q.QueryRowContext(ctx, "SELECT teamspace_id FROM pages WHERE id = $1 AND kind = 'database'",
-			databaseID).Scan(&space)
+		var open db.Flag
+		err := q.QueryRowContext(ctx, "SELECT teamspace_id, "+access.ZacaTeamspaceOpenSQL("pages.teamspace_id")+
+			" FROM pages WHERE id = $1 AND kind = 'database'", databaseID).Scan(&space, &open)
 		if err == sql.ErrNoRows {
 			continue
 		}
@@ -128,7 +130,7 @@ func computedTargets(ctx context.Context, q db.Querier, properties []Property) (
 		if err != nil {
 			return nil, err
 		}
-		targets[databaseID] = computedTarget{properties: targetProperties, open: space.Valid}
+		targets[databaseID] = computedTarget{properties: targetProperties, open: space.Valid && bool(open)}
 	}
 	return targets, nil
 }
