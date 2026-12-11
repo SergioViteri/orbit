@@ -414,6 +414,11 @@ func canSee(ctx context.Context, tx *sql.Tx, page visiblePageRef, candidates []i
 		if page.ownerID != nil && *page.ownerID != userID {
 			continue
 		}
+		if seen, err := access.ZacaUserSeesPage(ctx, tx, page.id, userID); err != nil {
+			return nil, err
+		} else if !seen {
+			continue
+		}
 		var member db.Flag
 		if err := tx.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM memberships JOIN users "+
 			"ON users.id = memberships.user_id WHERE memberships.workspace_id = $1 AND memberships.user_id = $2 "+

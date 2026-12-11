@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/coollabsio/orbit/server/internal/access"
 	"github.com/coollabsio/orbit/server/internal/databases"
 	"github.com/coollabsio/orbit/server/internal/platform/db"
 	"github.com/coollabsio/orbit/server/internal/platform/id"
@@ -209,7 +210,9 @@ func (s *Store) copyRowsBatch(ctx context.Context, job copyRows, after *database
 	var teamspaceID, ownerID *id.ID
 	live := "SELECT teamspace_id, owner_id FROM pages WHERE id = $1 AND workspace_id = $2 AND kind = 'database' " +
 		"AND deleted_at IS NULL"
-	if err := tx.QueryRowContext(ctx, live, job.SourceID, job.WorkspaceID).Scan(&teamspaceID, &ownerID); err != nil {
+	// The source has to stay visible to the actor who duplicated it: moved into a private teamspace, the copy ends.
+	if err := tx.QueryRowContext(ctx, live+" AND "+access.ZacaVisiblePagesSQL("$3"), job.SourceID, job.WorkspaceID,
+		job.ActorID).Scan(&teamspaceID, &ownerID); err != nil {
 		return nil, noRows(err, nil)
 	}
 	if err := tx.QueryRowContext(ctx, live, job.CopyID, job.WorkspaceID).Scan(&teamspaceID, &ownerID); err != nil {

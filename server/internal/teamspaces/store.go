@@ -23,7 +23,8 @@ import (
 // DefaultName is the name of the teamspace every new workspace starts with.
 const DefaultName = "General"
 
-const columns = "id, workspace_id, name, icon, position, version, project_id, created_at, updated_at"
+const columns = "id, workspace_id, name, icon, position, version, project_id, created_at, updated_at, " +
+	"(SELECT COUNT(*) FROM " + db.ZacaPrivateTable + " AS zaca_private WHERE zaca_private.teamspace_id = teamspaces.id)"
 
 // Teamspace is the API record (schema Teamspace).
 type Teamspace struct {
@@ -36,7 +37,9 @@ type Teamspace struct {
 	// The project whose docs this teamspace holds; null for global docs.
 	ProjectID *id.ID `json:"project_id"`
 	// True for the workspace's first teamspace by position; new root pages go there by default.
-	IsDefault bool             `json:"is_default"`
+	IsDefault bool `json:"is_default"`
+	// Zacatrus patch: visible to its members, owners and admins only (zaca_teamspace_private).
+	Private   bool             `json:"private"`
 	CreatedAt timestamp.Millis `json:"created_at"`
 	UpdatedAt timestamp.Millis `json:"updated_at"`
 }
@@ -84,7 +87,7 @@ func (s *Store) Teamspaces(ctx context.Context, workspaceID, actorID id.ID) (Lis
 	if _, err := access.Require(ctx, s.db.Pool(), workspaceID, actorID); err != nil {
 		return List{}, accessError(err)
 	}
-	return ordered(ctx, s.db.Pool(), workspaceID)
+	return ordered(ctx, s.db.Pool(), workspaceID, actorID)
 }
 
 // Create appends a teamspace after the last one.
@@ -135,7 +138,7 @@ func (s *Store) Update(ctx context.Context, workspaceID, teamspaceID, actorID id
 	if _, err := access.Require(ctx, tx, workspaceID, actorID); err != nil {
 		return Teamspace{}, accessError(err)
 	}
-	current, err := inTx(ctx, tx, workspaceID, teamspaceID)
+	current, err := inTx(ctx, tx, workspaceID, teamspaceID, actorID)
 	if err != nil {
 		return Teamspace{}, err
 	}
@@ -198,7 +201,7 @@ func (s *Store) Move(ctx context.Context, workspaceID, teamspaceID, actorID id.I
 	if _, err := access.Require(ctx, tx, workspaceID, actorID); err != nil {
 		return List{}, accessError(err)
 	}
-	current, err := inTx(ctx, tx, workspaceID, teamspaceID)
+	current, err := inTx(ctx, tx, workspaceID, teamspaceID, actorID)
 	if err != nil {
 		return List{}, err
 	}
@@ -229,7 +232,10 @@ func (s *Store) Move(ctx context.Context, workspaceID, teamspaceID, actorID id.I
 		requestID, now); err != nil {
 		return List{}, err
 	}
-	list, err := ordered(ctx, tx, workspaceID)
+	if err := zacaRefusePrivateDefault(ctx, tx, workspaceID); err != nil {
+		return List{}, err
+	}
+	list, err := ordered(ctx, tx, workspaceID, actorID)
 	if err != nil {
 		return List{}, err
 	}
@@ -261,7 +267,7 @@ func (s *Store) delete(ctx context.Context, workspaceID, teamspaceID, actorID id
 		}
 		return err
 	}
-	current, err := inTx(ctx, tx, workspaceID, teamspaceID)
+	current, err := inTx(ctx, tx, workspaceID, teamspaceID, actorID)
 	if err != nil {
 		return err
 	}
@@ -287,6 +293,9 @@ func (s *Store) delete(ctx context.Context, workspaceID, teamspaceID, actorID id
 	}
 	if _, err := tx.ExecContext(ctx, "DELETE FROM teamspaces WHERE id = $1 AND workspace_id = $2",
 		teamspaceID, workspaceID); err != nil {
+		return err
+	}
+	if err := zacaRefusePrivateDefault(ctx, tx, workspaceID); err != nil {
 		return err
 	}
 	if err := audit.RecordMutation(ctx, tx, workspaceID, actorID, "teamspace.deleted", "teamspace", teamspaceID,
@@ -326,9 +335,10 @@ func Exists(ctx context.Context, q db.Querier, workspaceID, teamspaceID id.ID) (
 	return bool(found), err
 }
 
-func ordered(ctx context.Context, q db.Querier, workspaceID id.ID) (List, error) {
-	rows, err := q.QueryContext(ctx, "SELECT "+columns+" FROM teamspaces WHERE workspace_id = $1 ORDER BY position, id",
-		workspaceID)
+func ordered(ctx context.Context, q db.Querier, workspaceID, actorID id.ID) (List, error) {
+	rows, err := q.QueryContext(ctx, "SELECT "+columns+" FROM teamspaces WHERE workspace_id = $1 AND "+
+		access.ZacaSeesTeamspaceSQL("teamspaces.id", "teamspaces.workspace_id", "$2")+" ORDER BY position, id",
+		workspaceID, actorID)
 	if err != nil {
 		return List{}, err
 	}
@@ -344,9 +354,10 @@ func ordered(ctx context.Context, q db.Querier, workspaceID id.ID) (List, error)
 	return list, rows.Err()
 }
 
-func inTx(ctx context.Context, tx *sql.Tx, workspaceID, teamspaceID id.ID) (Teamspace, error) {
-	row := tx.QueryRowContext(ctx, "SELECT "+columns+" FROM teamspaces WHERE id = $1 AND workspace_id = $2",
-		teamspaceID, workspaceID)
+func inTx(ctx context.Context, tx *sql.Tx, workspaceID, teamspaceID, actorID id.ID) (Teamspace, error) {
+	row := tx.QueryRowContext(ctx, "SELECT "+columns+" FROM teamspaces WHERE id = $1 AND workspace_id = $2 AND "+
+		access.ZacaSeesTeamspaceSQL("teamspaces.id", "teamspaces.workspace_id", "$3"),
+		teamspaceID, workspaceID, actorID)
 	teamspace, err := scan(row, false)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Teamspace{}, ErrNotFound
@@ -395,9 +406,10 @@ func scan(row scanner, isDefault bool) (Teamspace, error) {
 	var (
 		t       Teamspace
 		version int64
+		private int64
 	)
 	if err := row.Scan(&t.ID, &t.WorkspaceID, &t.Name, &t.Icon, &t.Position, &version, &t.ProjectID,
-		&t.CreatedAt, &t.UpdatedAt); err != nil {
+		&t.CreatedAt, &t.UpdatedAt, &private); err != nil {
 		return Teamspace{}, err
 	}
 	if version < 0 {
@@ -405,5 +417,6 @@ func scan(row scanner, isDefault bool) (Teamspace, error) {
 	}
 	t.Version = uint64(version)
 	t.IsDefault = isDefault
+	t.Private = private > 0
 	return t, nil
 }
