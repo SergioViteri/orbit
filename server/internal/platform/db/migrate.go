@@ -140,7 +140,7 @@ func (r *Runner) Run(ctx context.Context, d *Database) error {
 			return fmt.Errorf("migration %d failed: %w", migration.Version, err)
 		}
 	}
-	return nil
+	return ZacaEnsureSchema(ctx, d)
 }
 
 func (r *Runner) apply(ctx context.Context, d *Database, m Migration, checksum string) error {

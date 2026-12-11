@@ -368,7 +368,7 @@ func RowSearchLines(ctx context.Context, database *db.Database, workspaceID, act
 		var databaseText string
 		err := tx.QueryRowContext(ctx, "SELECT parent.id FROM pages JOIN pages AS parent ON parent.id = pages.parent_id "+
 			"AND parent.kind = 'database' WHERE pages.id = $1 AND pages.workspace_id = $2 AND pages.deleted_at IS NULL "+
-			"AND (pages.teamspace_id IS NOT NULL OR pages.owner_id = $3)", rowID, workspaceID, actorID).Scan(&databaseText)
+			"AND "+readable(3), rowID, workspaceID, actorID).Scan(&databaseText)
 		if err == sql.ErrNoRows {
 			continue
 		}

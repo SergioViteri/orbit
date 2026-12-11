@@ -10,6 +10,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/coollabsio/orbit/server/internal/access"
 	"slices"
 	"strings"
 
@@ -188,7 +189,8 @@ func (s *Service) ensureTeamspace(ctx context.Context, r *run, it *item, teamspa
 		name := notion.Clamp(taskimport.TrimSpace(teamspace.Name), 100, 400)
 		var sameName string
 		err := s.db.Pool().QueryRowContext(ctx, "SELECT id FROM teamspaces WHERE workspace_id = $1 AND "+
-			"lower(name) = lower($2) ORDER BY position LIMIT 1", r.workspaceID, name).Scan(&sameName)
+			"lower(name) = lower($2) AND "+access.ZacaSeesTeamspaceSQL("teamspaces.id", "teamspaces.workspace_id", "$3")+" "+
+			"ORDER BY position LIMIT 1", r.workspaceID, name, r.userID).Scan(&sameName)
 		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}

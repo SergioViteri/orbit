@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/coollabsio/orbit/server/internal/access"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -473,8 +474,9 @@ func structure(ctx context.Context, source *source) (teamspaces, projects, taskF
 	pool := source.db.Pool()
 	args := []any{source.workspaceID.String()}
 	teamspaces = []any{}
-	if err = each(ctx, pool, "SELECT id, name, icon, created_at FROM teamspaces WHERE workspace_id = $1 "+
-		"ORDER BY position, id", args, func(rows *sql.Rows) error {
+	if err = each(ctx, pool, "SELECT id, name, icon, created_at FROM teamspaces WHERE workspace_id = $1 AND "+
+		access.ZacaSeesTeamspaceSQL("teamspaces.id", "teamspaces.workspace_id", "$2")+" "+
+		"ORDER BY position, id", append(args, source.actorID.String()), func(rows *sql.Rows) error {
 		var teamspaceID, name string
 		var icon *string
 		var createdAt int64

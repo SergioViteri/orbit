@@ -222,6 +222,8 @@ func problem(err error) error {
 	case errors.Is(err, ErrProjectNotFound):
 		return httpx.NewError(http.StatusUnprocessableEntity, "project_not_found", "Project not found",
 			"The project does not exist or is not visible.")
+	case errors.Is(err, ErrPrivateDefault):
+		return zacaPrivateDefaultProblem()
 	case errors.Is(err, ErrProjectTaken):
 		return httpx.NewError(http.StatusConflict, "project_has_teamspace", "Project has a teamspace",
 			"Another teamspace already holds this project's docs.")
