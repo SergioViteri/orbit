@@ -47,8 +47,9 @@ type PageCommentHit struct {
 // pushVisible appends: the page is live, the caller sees it, and it is not a row template.
 func pushVisible(sql *db.SqlBuilder, workspaceID, actorID id.ID) {
 	sql.Push(" AND pages.workspace_id = ").PushBind(workspaceID).
-		Push(" AND pages.deleted_at IS NULL AND (pages.teamspace_id IS NOT NULL OR pages.owner_id = ").
-		PushBind(actorID).Push(") AND " + NotTemplate)
+		Push(" AND pages.deleted_at IS NULL AND (pages.owner_id = ").PushBind(actorID)
+	// Zacatrus 0002: the actor is the last bind; Visible leaves out the private teamspaces the actor is not in.
+	sql.Push(" OR " + Visible(len(sql.Args())) + ") AND " + NotTemplate)
 }
 
 // Search is full-text search over the titles, body text and row values of live pages the caller can see: every

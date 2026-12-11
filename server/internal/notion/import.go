@@ -787,7 +787,7 @@ func (s *NotionImportService) loadView(ctx context.Context, workspaceID, userID,
 		"JOIN pages ON pages.id = items.page_id "+
 		"WHERE items.import_id = $1 AND items.parent_notion_id IS NULL "+
 		"AND items.status IN ('created', 'done') AND pages.workspace_id = $2 "+
-		"AND pages.deleted_at IS NULL AND (pages.teamspace_id IS NOT NULL OR pages.owner_id = $3) "+
+		"AND pages.deleted_at IS NULL AND "+access.ZacaVisiblePagesSQL("$3")+" "+
 		"ORDER BY items.position", importID, workspaceID, userID)
 	if err != nil {
 		return NotionImport{}, err

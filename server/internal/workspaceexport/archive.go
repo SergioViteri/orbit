@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/coollabsio/orbit/server/internal/access"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -491,8 +492,9 @@ func structure(ctx context.Context, source *source) (teamspaces, projects, taskF
 	pool := source.db.Pool()
 	args := []any{source.workspaceID.String()}
 	teamspaces = []any{}
-	if err = each(ctx, pool, "SELECT id, name, icon, created_at FROM teamspaces WHERE workspace_id = $1 "+
-		"ORDER BY position, id", args, func(rows *sql.Rows) error {
+	if err = each(ctx, pool, "SELECT id, name, icon, created_at FROM teamspaces WHERE workspace_id = $1 AND "+
+		access.ZacaSeesTeamspaceSQL("teamspaces.id", "teamspaces.workspace_id", "$2")+" "+
+		"ORDER BY position, id", append(args, source.actorID.String()), func(rows *sql.Rows) error {
 		var teamspaceID, name string
 		var icon *string
 		var createdAt int64
@@ -967,7 +969,7 @@ func pageEntries(ctx context.Context, source *source, zip *zipSink, people *peop
 	history := map[string][]string{}
 	if err := each(ctx, pool, "SELECT v.page_id, v.id, v.title, v.icon, v.content_json, v.created_at "+
 		"FROM page_versions v JOIN pages p ON p.id = v.page_id AND p.workspace_id = v.workspace_id "+
-		"WHERE v.workspace_id = $1 AND p.deleted_at IS NULL AND (p.teamspace_id IS NOT NULL OR p.owner_id = $2) "+
+		"WHERE v.workspace_id = $1 AND p.deleted_at IS NULL AND (p.owner_id = $2 OR "+access.ZacaPageInOpenPlaceSQL("p", "$2")+") "+
 		"ORDER BY v.created_at, v.id", []any{workspace, source.actorID}, func(rows *sql.Rows) error {
 		var pageID, versionID, title, body string
 		var icon *string

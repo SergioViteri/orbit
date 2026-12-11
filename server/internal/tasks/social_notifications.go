@@ -55,7 +55,7 @@ func (s *Store) Notifications(ctx context.Context, workspaceID, actorID id.ID, u
 		// someone else's private space).
 		Push(" AND (page_id IS NULL OR EXISTS (SELECT 1 FROM pages WHERE pages.id = notifications.page_id " +
 			"AND pages.deleted_at IS NULL " +
-			"AND (pages.teamspace_id IS NOT NULL OR pages.owner_id = notifications.recipient_user_id)))").
+			"AND " + access.ZacaVisiblePagesSQL("notifications.recipient_user_id") + "))").
 		// Chat mentions stay hidden once the recipient cannot read the conversation (it left a private channel).
 		Push(" AND (chat_conversation_id IS NULL OR EXISTS (SELECT 1 FROM chat_conversations c " +
 			"WHERE c.id = notifications.chat_conversation_id AND (c.kind = 'public' " +

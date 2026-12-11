@@ -460,7 +460,7 @@ func (c *connection) denied(ctx context.Context) *closing {
 func checkAccess(ctx context.Context, database *db.Database, workspaceID id.ID, key DocKey, sessionID,
 	userID id.ID) (denied, error) {
 	state := "(SELECT CASE WHEN deleted_at IS NOT NULL THEN 2 " +
-		"WHEN teamspace_id IS NULL AND owner_id IS DISTINCT FROM $2 THEN 1 " +
+		"WHEN NOT " + access.ZacaVisiblePagesSQL("$2") + " THEN 1 " +
 		"WHEN kind = 'database' THEN 3 ELSE 0 END " +
 		"FROM pages WHERE id = $4 AND workspace_id = $3)"
 	if key.Kind == KindTask {
