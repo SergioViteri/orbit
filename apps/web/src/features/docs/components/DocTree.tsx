@@ -63,6 +63,8 @@ import {
   useTeamspaces,
   useUpdateTeamspace,
 } from '@/features/docs/api/teamspaces'
+import { isPrivateTeamspace } from '@/features/docs/zaca/teamspaceAccess'
+import { TeamspaceAccessDialog } from '@/features/docs/zaca/TeamspaceAccessDialog'
 import { DocTreeItem, type DocDropZone, type DocTreeDnd, type DocTreeFavorites } from './DocTreeItem'
 import { TreeCreateMenu, TreeIconButton, TreeRowActions } from './TreeRow'
 
@@ -128,6 +130,7 @@ export function DocTree({
   const [createOpen, setCreateOpen] = useState(false)
   const [renamingId, setRenamingId] = useState<string | null>(null)
   const [iconPickerId, setIconPickerId] = useState<string | null>(null)
+  const [accessTeamspaceId, setAccessTeamspaceId] = useState<string | null>(null)
   const [teamspaceDragId, setTeamspaceDragId] = useState<string | null>(null)
   const [teamspaceDropAt, setTeamspaceDropAt] = useState<{ id: string; zone: 'before' | 'after' } | null>(null)
   const headerRefs = useRef(new Map<string, HTMLElement>())
@@ -530,6 +533,7 @@ export function DocTree({
   }
 
   const iconPickerTeamspace = teamspaces.find((teamspace) => teamspace.id === iconPickerId) ?? null
+  const accessTeamspace = teamspaces.find((teamspace) => teamspace.id === accessTeamspaceId) ?? null
   const failed = isError || teamspacesQuery.isError
   const optionsMenu = (trigger: ReactElement) => (
     <DropdownMenu>
@@ -689,6 +693,7 @@ export function DocTree({
                     ) : (
                       <span className="flex min-w-0 flex-1 items-center gap-1.5">
                         <span className="min-w-0 truncate">{teamspace.name}</span>
+                        {isPrivateTeamspace(teamspace) ? <><Lock className="size-3 shrink-0 text-muted-foreground/70" aria-hidden /><span className="sr-only">Private</span></> : null}
                         {teamspace.is_default && teamspaces.length > 1 ? (
                           <span
                             className="shrink-0 rounded-sm bg-muted px-1 text-[0.625rem] leading-4 font-medium text-muted-foreground"
@@ -708,6 +713,7 @@ export function DocTree({
                         canMoveDown={index < teamspaces.length - 1}
                         onRename={() => setRenamingId(teamspace.id)}
                         onChangeIcon={() => setIconPickerId(teamspace.id)}
+                        onAccess={() => setAccessTeamspaceId(teamspace.id)}
                         onMove={(offset) => submitTeamspaceMove(teamspace, index + offset)}
                         onDelete={() => void requestDelete(teamspace)}
                       />
@@ -779,6 +785,9 @@ export function DocTree({
             )
           }
         />
+      ) : null}
+      {accessTeamspace ? (
+        <TeamspaceAccessDialog workspaceId={workspaceId} teamspace={accessTeamspace} open onOpenChange={(open) => (open ? undefined : setAccessTeamspaceId(null))} />
       ) : null}
     </section>
     </InAppSidebar>
@@ -894,6 +903,7 @@ function TeamspaceMenu({
   canMoveDown,
   onRename,
   onChangeIcon,
+  onAccess,
   onMove,
   onDelete,
 }: {
@@ -903,6 +913,8 @@ function TeamspaceMenu({
   canMoveDown: boolean
   onRename: () => void
   onChangeIcon: () => void
+  /** Opens the Access dialog (Workspace or Private, and the people listed). */
+  onAccess: () => void
   /** -1 = up, +1 = down (keyboard alternative to dragging the header). */
   onMove: (offset: -1 | 1) => void
   onDelete: () => void
@@ -942,6 +954,10 @@ function TeamspaceMenu({
         >
           <Smile className="size-[14px]" />
           Change icon
+        </DropdownMenuItem>
+        <DropdownMenuItem onClick={onAccess}>
+          <Lock className="size-[14px]" />
+          Access…
         </DropdownMenuItem>
         <DropdownMenuItem disabled={!canMoveUp} onClick={() => onMove(-1)}>
           <ArrowUp className="size-[14px]" />
@@ -1002,7 +1018,7 @@ function CreateTeamspaceDialog({ pending, onClose, onCreate }: { pending: boolea
         <form className="grid gap-4" onSubmit={submit}>
           <DialogHeader>
             <DialogTitle>New teamspace</DialogTitle>
-            <DialogDescription>Everyone in this workspace can see and edit its pages.</DialogDescription>
+            <DialogDescription>Everyone in this workspace can see and edit its pages. You can make it private afterwards from its menu (Access…).</DialogDescription>
           </DialogHeader>
           <Input autoFocus value={name} maxLength={100} placeholder="Teamspace name" aria-label="Teamspace name" onChange={(e) => setName(e.target.value)} />
           <DialogFooter>

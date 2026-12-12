@@ -1,0 +1,174 @@
+# Lista blanca de zaca/guardia-docs.sh: funciones de server/internal que leen tablas de docs en SQL sin usar el
+# filtro de visibilidad del parche, revisadas una a una (8-dic-2026, porte a Go sobre upstream b1d05f4f). Formato:
+# server/internal/<fichero>::<función><TAB><motivo>. Etiquetas: «tras filtro» (ayudante llamado tras una comprobación
+# de visibilidad), «sistema» (sin usuario detrás), «escritura» (UPDATE/DELETE tras la comprobación), «sin fuga» (otro
+# motivo). Los motivos «(del Rust)» vienen de la función del mismo nombre en la lista revisada del parche en Rust
+# (2-dic-2026) y siguen valiendo en Go salvo que se diga otra cosa. Una función nueva aquí = revisarla de verdad antes
+# de añadirla; si fuga, se arregla en el parche. El test de fugas (app/zaca_teamspaces_test.go) es la red dinámica.
+
+server/internal/attachments/store.go::Delete	(del Rust) escritura: page_files solo en el NOT EXISTS del UPDATE de cuarentena; antes pasa task_access y require_comment_editor
+server/internal/billing/store.go::trialUsage	sin fuga: cuenta las páginas vivas de todo el workspace para el límite del trial (GET …/billing, solo en Trial) y devuelve solo ese número, sin ids, títulos ni teamspace; upstream ya contaba igual las páginas privadas de otros.
+server/internal/collab/hub.go::readLog	tras filtro: solo la llaman Hub.load (room abierto por el socket tras el CASE WHEN NOT ZacaVisiblePagesSQL de socket.go, o por escrituras HTTP que pasaron getVisible/PageInTx) y Hub.catchUp (rooms ya cargados); el log solo llega a conexiones ya admitidas.
+server/internal/collab/hub.go::catchUp	(del Rust) sistema: aplica al room el snapshot/log de otros servidores; solo emite a conexiones admitidas por socket::check_access
+server/internal/collab/hub.go::load	(del Rust) sistema: carga snapshot/log al abrir el room; se llega por join tras check_access o desde rutas que ya pasaron visible()
+server/internal/collab/hub.go::rebuild	(del Rust) escritura: UPDATE/DELETE del doc colaborativo al reconstruirlo; no devuelve nada, cierra el room con RESET
+server/internal/collab/hub.go::persist	(del Rust) sistema: lee audited_at para decidir si audita al persistir; no devuelve contenido
+server/internal/collab/hub.go::generation	(del Rust) sin fuga: lee el token global page_collab_meta.generation, sin datos de páginas
+server/internal/collab/hub.go::compactLog	(del Rust) escritura: compactación del log dentro de persist; mantenimiento interno del hub
+server/internal/collab/kinds.go::meta	(del Rust) tras filtro: solo la llama hub.load, alcanzado tras socket::check_access o desde rutas HTTP ya filtradas
+server/internal/collab/kinds.go::content	(del Rust) tras filtro: fuente del doc en hub.initialize/rebuild; solo se sirve por el socket tras check_access
+server/internal/collab/write.go::Replace	escritura: solo lee el epoch de page_collab_docs y reescribe o borra el doc colaborativo dentro de la tx del llamador (update y RestoreVersion tras getVisible+PageInTx; unlinkFrom, del sistema), sin devolver contenido.
+server/internal/collab/write.go::Flush	(del Rust) sistema: mira si hay log sin proyectar y lo persiste; lo llaman export y duplicado tras visible()
+server/internal/collab/write.go::FlushWorkspace	(del Rust) sistema: ids de docs con log pendiente para proyectarlos (unlink_trashed, duplicate_page); nada llega al usuario
+server/internal/databases/copy.go::LoadDatabaseData	tras filtro: su único llamador es CopyDatabaseData, desde pages.CopyPages, cuyos originales vienen de Duplicate tras PageInTx (Visible) o de copyTemplateIntoRow tras open(); los datos se copian a páginas nuevas y no se devuelven.
+server/internal/databases/databases.go::ensureRowCapacity	(del Rust) tras filtro: create_row/import/create_page abren antes; en move_page va antes de resolve_space (solo revela ≥5000 filas)
+server/internal/databases/export.go::exportOne	tras filtro: solo se llega por ExportData desde pageexport.loadDatabases, que pasa únicamente bases de la lista exportada (sacada con pages.Visible) o bloques cuyo databaseId está en titles (también Visible); las filas son hijas de esa base (mismo espacio por el trigger).
+server/internal/databases/files.go::checkPageFiles	(del Rust) tras filtro: update_values (open+child_kind) e insert_row_in_tx (open); solo valida file_ids de esa fila
+server/internal/databases/files.go::remapPage	(del Rust) escritura: solo create_template tras open()+child_kind; reescribe valores del template nuevo
+server/internal/databases/files.go::FirstImageURL	(del Rust) sin fuga: sin ningún llamador en el repo (código muerto)
+server/internal/databases/import.go::insertImportRows	escritura: solo lee MAX(position) de las filas de la base para colocar el INSERT; la llaman ImportCSV tras open() e InsertSchemaWith sobre una base recién creada tras resolveSpace.
+server/internal/databases/links.go::DeleteLink	(del Rust) escritura: DELETE tras writable_views (open de la base + require_link + host visible)
+server/internal/databases/links.go::requireLink	(del Rust) tras filtro: get_with, writable_views, link_host y agent stored_views la llaman tras open()
+server/internal/databases/links.go::LinkedDatabases	sin fuga: solo traduce enlace→database_id para los linkId que ya están en el contenido de páginas visibles (Duplicate tras PageInTx, copyTemplateBody tras open()); el resultado no se devuelve y el enlace copiado solo se lee con requireLink tras open().
+server/internal/databases/moves.go::CarryRowValues	escritura: mueve o borra valores de la propia página tras PageInTx y resolveSpace→livePageSpace (Visible) de la base destino, y solo devuelve cuántos valores se perdieron.
+server/internal/databases/properties.go::DeleteProperty	(del Rust) escritura: DELETE tras open()+unlocked y comprobar que la propiedad es de la base abierta
+server/internal/databases/properties.go::storedValues	(del Rust) tras filtro: create/update_property y remove_missing_options tras open(); valores para convertir, no se devuelven
+server/internal/databases/properties.go::propertiesInTx	(del Rust) tras filtro: helper; las lecturas de usuario abren la base antes; otros usos no devuelven filas
+server/internal/databases/relation_import.go::ImportRelation	(del Rust) sistema: job de import Notion sobre bases y filas que él creó; devuelve bool
+server/internal/databases/relation_import.go::propertyExists	(del Rust) sistema: idempotencia del import Notion; COUNT por un id derivado, devuelve bool
+server/internal/databases/relation_import.go::replacePlanned	sistema: solo la llaman ImportRelation/ImportRollup del job de import de Notion sobre bases que creó el propio import; lo marcado es un DELETE FROM database_properties.
+server/internal/databases/relations.go::copyPageLinks	(del Rust) escritura: INSERT…SELECT desde create_template tras open()+child_kind; al leer, los enlaces se filtran con readable
+server/internal/databases/relations.go::writeCell	(del Rust) tras filtro: write_values/insert_row_in_tx tras open(); ids exigidos en readable_rows
+server/internal/databases/relations.go::deleteSynced	(del Rust) escritura: vía sync_pair tras open() de la base origen; integridad del par, ver PROPUESTA.md «Aceptados»
+server/internal/databases/relations.go::unpair	(del Rust) escritura: vía detach tras open() de la base dueña; mueve enlaces y config del par; no devuelve nada
+server/internal/databases/relations.go::dropPropertyLinks	(del Rust) escritura: DELETE de enlaces de una propiedad de la base ya abierta
+server/internal/databases/relations.go::DropRowLinks	escritura: DELETE de los page_relations de la fila que sale de su base; solo la llama CarryRowValues (tras PageInTx) y no devuelve nada.
+server/internal/databases/relations.go::notifyDependents	(del Rust) sistema: emite database.related_changed; el socket envía workspace.changed sin ids
+server/internal/databases/rows.go::TrashRows	(del Rust) escritura: UPDATE recursivo tras open() y solo para ids de row_ids (filas del espacio de la base)
+server/internal/databases/rows.go::requireRow	(del Rust) tras filtro: move_row y buttons::press la llaman justo después de open()
+server/internal/databases/rows.go::childrenInTx	(del Rust) tras filtro: get/export/agent/formula/templates tras open(); en rollups solo cuentan ids filtrados con readable
+server/internal/databases/search.go::refreshSearchTextCount	escritura: recalcula pages.property_text de filas de una base que el llamador ya abrió con open() o del job FillSearchText, y solo devuelve un número.
+server/internal/databases/search.go::RefreshRows	(del Rust) sistema: recalcula property_text de las copias (duplicate/restore); no devuelve contenido
+server/internal/databases/search.go::FillSearchText	(del Rust) sistema: relleno en segundo plano desde app.rs; sin usuario detrás
+server/internal/databases/search.go::RowSearchLines	(del Rust) tras filtro: solo search_pages, sobre ids ya filtrados con visible() y NOT_TEMPLATE
+server/internal/databases/templates.go::storedTemplates	(del Rust) tras filtro: get_with, fill, create/update/delete_template y retain_default, todos tras open()
+server/internal/databases/templates.go::childKind	(del Rust) tras filtro: update_values/create_template tras open(); is_template se usa tras page_in_tx
+server/internal/databases/templates.go::IsTemplate	sin fuga: sin llamadores fuera de los tests (pages usa su propio isTemplate); código muerto que solo devolvería un bool.
+server/internal/databases/templates.go::writePlaceholders	(del Rust) tras filtro: update_values tras open()+child_kind
+server/internal/databases/templates.go::fill	tras filtro: solo la llama insertRowInTx tras open() de la base, y storedTemplates(databaseID, &templateID) exige que la plantilla sea de esa base (mismo espacio).
+server/internal/databases/templates.go::loadTemplateCopies	tras filtro: solo la llama LoadDatabaseData (Duplicate tras PageInTx o copyTemplateIntoRow tras open()), y las plantillas se copian sin devolverse.
+server/internal/databases/templates.go::CreateTemplate	(del Rust) tras filtro: open() y child_kind(database_id, from) antes de leer la fila origen
+server/internal/databases/templates.go::DeleteTemplate	(del Rust) escritura: subárbol + DELETE tras open() y tras comprobar que el template es de esa base
+server/internal/databases/unique_id.go::numberRows	(del Rust) sistema: numeración unique_id tras el open() del llamador; devuelve ids solo para reindexar
+server/internal/databases/unique_id.go::clearUniqueID	escritura: borra el unique_id de la plantilla o copia nueva, desde CreateTemplate (tras open()) y RenumberCopy (Duplicate tras PageInTx).
+server/internal/databases/viewkinds.go::dropFormerMembers	(del Rust) tras filtro: create/update_view (writable_views→open) y views_in_tx, siempre tras open()
+server/internal/databases/viewkinds.go::galleryFill	tras filtro: solo la llama GetWith tras open() de la base, y las vistas previas se asignan solo a las filas de rowsInTx de esa base.
+server/internal/databases/views.go::DeleteView	(del Rust) escritura: DELETE tras writable_views (open; base sin bloquear o host visible)
+server/internal/databases/views.go::rawViews	(del Rust) tras filtro: todos los llamadores abren antes (views, links, properties, templates, import, export, duplicate)
+server/internal/identity/account.go::DeleteAccount	sistema: borrado de la cuenta propia; los DELETE de page_favorites/page_visits van por el user_id que se borra y no devuelven nada.
+server/internal/live/events.go::Epoch	(del Rust) sin fuga: token global page_collab_meta.generation en el saludo del live socket; no revela páginas
+server/internal/notion/import_items.go::createItem	(del Rust) sistema: COUNT sobre el page_id que asignó la propia importación; no devuelve nada
+server/internal/notion/import_items.go::attachedFiles	sistema: el job de import de Notion lista los ficheros que un intento anterior ya adjuntó a la página que creó el propio import, para reutilizarlos; nada llega a un usuario.
+server/internal/notion/import_jobs.go::trashUnfilledPages	sistema: el job de import cuenta el subárbol de páginas que creó él mismo, y el borrado real pasa por pages.Delete (PageInTx con el usuario del import).
+server/internal/obsidian/items.go::createItemPage	(del Rust) sistema: COUNT sobre el page_id que asignó la propia importación; no devuelve nada
+server/internal/obsidian/items.go::attachedFiles	sistema: igual que el de Notion, ficheros ya adjuntos a la página creada por el propio import de Obsidian, solo para reutilizarlos.
+server/internal/obsidian/jobs.go::trashUnfilledPages	sistema: igual que el de Notion; cuenta el subárbol creado por el import y la papelera pasa por pages.Delete con PageInTx.
+server/internal/orbitimport/pages.go::pageIsPrivate	(del Rust) sistema: lee teamspace_id de una página creada por esta misma importación para decidir cómo importar comentarios
+server/internal/pagecomments/store.go::DeleteComment	(del Rust) escritura: DELETE del comentario tras visible_page, require_thread y require_own_comment
+server/internal/pagecomments/store.go::DeleteThread	(del Rust) escritura: COUNT y DELETE del hilo tras visible_page y require_thread (filtra por page_id)
+server/internal/pagecomments/store.go::requireThread	(del Rust) tras filtro: sus 5 llamadores llaman antes a visible_page; filtra por page_id
+server/internal/pagecomments/store.go::requireOwnComment	(del Rust) tras filtro: update/delete_comment, tras visible_page y require_thread; solo da el autor para el 403
+server/internal/pagecomments/store.go::replaceMentions	(del Rust) tras filtro: vía insert/update_comment tras visible_page; can_see usa user_sees_page
+server/internal/pagecomments/store.go::loadThread	tras filtro: CreateThread y SetResolved la llaman tras visiblePage (pages.Visible(4)); lo marcado es la constante commentSelect, que loadComment y loadThreads usan siempre tras visiblePage.
+server/internal/pagecomments/store.go::loadThreads	(del Rust) tras filtro: threads() y load_thread, siempre tras visible_page; filtra por page_id
+server/internal/pagecomments/store.go::mentionsOf	(del Rust) tras filtro: solo desde load_comment/load_threads, tras visible_page; filtra por la página comprobada
+server/internal/pageexport/load.go::loadFiles	(del Rust) tras filtro: solo recibe ids que load()/load_workspace() leyeron con visible()
+server/internal/pageexport/load.go::loadDatabases	(del Rust) tras filtro: bases entre las páginas exportadas (visibles) o databaseId presentes en titles (filtrado)
+server/internal/pagefiles/pagefiles.go::HasFile	tras filtro: su único llamador es pages.Store.update, tras getVisible y PageInTx, con pageID igual a la propia página editada (valida cover_url), y devuelve un bool.
+server/internal/pages/favorites.go::RemoveFavorite	(del Rust) tras filtro: page_in_tx antes del DELETE; una página privada ajena da siempre 404
+server/internal/pages/favorites.go::favoriteOrder	(del Rust) sin fuga: solo lee favoritos propios (user_id = actor); la respuesta sale de visible_favorites
+server/internal/pages/favorites.go::RecordVisit	(del Rust) tras filtro: page_in_tx da 404 antes del INSERT; el DELETE de recorte solo toca visitas propias
+server/internal/pages/helpers.go::isAncestor	(del Rust) tras filtro: move_page_expecting tras page_in_tx y resolve_space; solo un bool que acaba en 400
+server/internal/pages/helpers.go::IsDatabase	(del Rust) sin fuga (aceptado): en move_page va antes de resolve_space; 409 vs 404 delata que un id es una base, ver PROPUESTA.md
+server/internal/pages/helpers.go::isTemplate	tras filtro: move y AddFavorite la llaman después de PageInTx (Visible).
+server/internal/pages/helpers.go::createdWholeSubtree	(del Rust) tras filtro: move_page_expecting tras page_in_tx; solo un bool para el permiso (403)
+server/internal/pages/helpers.go::moveDescendants	(del Rust) escritura: UPDATE del espacio del subárbol tras page_in_tx y resolve_space (destino visible)
+server/internal/pages/helpers.go::LiveSubtree	tras filtro: la llaman Duplicate tras PageInTx y copyTemplateIntoRow tras open()+fill, y las subpáginas comparten el espacio de la raíz (triggers pages_parent_space_*), así que nunca cruza a otro teamspace.
+server/internal/pages/helpers.go::pageByIDInTx	(del Rust) sistema: solo unlink_trashed y project_collab_content (socket ya autorizado); nunca se devuelve al cliente
+server/internal/pages/helpers.go::collabGeneration	(del Rust) sin fuga: lee la generación global de page_collab_meta (id=1)
+server/internal/pages/helpers.go::siblingIDs	(del Rust) tras filtro: el espacio y el padre vienen de page_in_tx/resolve_space; solo alimenta renumber
+server/internal/pages/model.go::	sin fuga: fragmentos SQL a nivel de paquete (NotTemplate, pageColumns con subconsultas de page_collab_docs/meta y del padre-base, que comparte espacio) que se meten en consultas que la guardia revisa cada una en su función.
+server/internal/pages/store.go::trash	escritura: UPDATE recursivo que manda el subárbol a la papelera tras PageInTx (Visible).
+server/internal/pages/store.go::unlinkTrashed	(del Rust) escritura: tras delete_page_expecting (page_in_tx); quita enlaces en otras páginas sin devolver nada
+server/internal/pages/store.go::Restore	tras filtro: PageInTx(deleted=true) con Visible va antes de leer el lote, y el subárbol restaurado y los ids que devuelve son del mismo espacio que la raíz visible.
+server/internal/pages/trash.go::purgeBatch	escritura: DELETE por lotes tras checkPurgeable, que en la misma tx comprueba Visible o ZacaSeesTeamspaceSQL.
+server/internal/pages/trash.go::CopyPages	tras filtro: lee page_files de originales que ya pasaron Duplicate (PageInTx) o copyTemplateIntoRow (open()), y solo copia filas.
+server/internal/pages/versions.go::snapshotBeforeEdit	(del Rust) tras filtro: write_page tras page_in_tx, o proyección collab con el socket autorizado; escribe una versión
+server/internal/pages/versions.go::storeVersion	(del Rust) escritura: INSERT de versión tras page_in_tx (restore_page_version, importación) o desde snapshot_before_edit
+server/internal/pages/versions.go::ThinVersions	(del Rust) sistema: retención de historial en purge_retention → purge_expired; sin actor
+server/internal/pages/versions.go::versionInTx	(del Rust) tras filtro: page_version tras require_visible_page, restore_page_version tras page_in_tx; liga versión a page_id
+server/internal/pages/zz_d5.go::copyTemplateBody	tras filtro: se llega por hooks.CopyPageBody (CreateTemplate tras open()+childKind) y por copyTemplateIntoRow (insertRowInTx tras open()+fill), con fuente plantilla o fila de la base ya abierta.
+server/internal/platform/files/upload.go::	sistema: la constante BlobReferenceCount cuenta las referencias a un blob (page_files incluida) para dedup, cuarentena y limpieza, y nunca se devuelve.
+server/internal/push/inbox.go::PushInbox	(del Rust) tras filtro: las notificaciones de página se crean tras user_sees_page; ventana de 2 s hasta el envío, ver PROPUESTA.md
+server/internal/tasks/columns.go::taskColumns	(del Rust) sin fuga: subconsulta al token global page_collab_meta.generation como collab_epoch de las tareas
+server/internal/teamspaces/store.go::Create	sin fuga: solo lee MAX(position) de teamspaces para colocar el nuevo; la position devuelta delata como mucho cuántos teamspaces hay (ya visible en los huecos de position), y nada de páginas.
+server/internal/teamspaces/store.go::Update	sin fuga: tras inTx (ZacaSeesTeamspaceSQL) solo mira si otro teamspace ya usa ese project_id y responde 409 ErrProjectTaken: un bool sobre un teamspace, sin ids, nombres ni páginas (oráculo menor aceptado).
+server/internal/teamspaces/store.go::delete	(del Rust) escritura: page_files solo en el NOT EXISTS del UPDATE de cuarentena; antes pasa task_access y require_comment_editor
+server/internal/teamspaces/store.go::DefaultTeamspace	(del Rust) sin fuga: el primero por posición nunca es privado (set_private y refuse_private_default lo garantizan)
+server/internal/teamspaces/store.go::Exists	sin fuga: ya sin llamadores (resolveSpace usa ZacaTeamspaceUsable); código muerto de upstream que se deja para no tocar más hunks.
+server/internal/teamspaces/store.go::ids	escritura: Move lo usa tras inTx (visible) para renumerar todos los teamspaces y devuelve la lista filtrada de ordered().
+server/internal/teamspaces/zaca_store.go::zacaRefusePrivateDefault	sin fuga: tras Move/delete mira si el primer teamspace es privado para negarse; como mucho el error revela que hay uno privado delante, nunca páginas (oráculo menor aceptado, D4 del Rust).
+server/internal/tokenapi/docs.go::ListDocs	(del Rust) tras filtro: la lista sale de PageRepository::pages (visible); su SQL propio solo saca ids de teamspaces para excluir
+server/internal/workspaceexport/archive.go::contents	(del Rust) sin fuga: arma el diccionario id→nombre de personas; lo exportado ya va filtrado
+server/internal/workspaceexport/archive.go::pageEntries	sin fuga: el contenido sale de pageexport.LoadWorkspace (pages.Visible con source.actorID, o solo las privadas propias en ModePersonal), y lo que traen las consultas sin filtro (detalles, hilos y comentarios) se descarta en memoria salvo para páginas de esa lista.
+server/internal/workspaces/retention.go::purgeWorkspace	sistema: job de retención que borra un workspace ya eliminado, sin usuario detrás.
+
+# Revisadas el 11-dic-2026 sobre upstream 051fba0f (PR #211 y #212: vistas en SQL, valores precalculados de rollups y
+# fórmulas, copia de filas por lotes). Lo que sí fugaba se arregló en el parche y ya no sale aquí: relations.go::links
+# (upstream copió a mano el predicado viejo; vuelve a readable), computed_store.go::computedTargets (una base de teamspace
+# privado no es «abierta»: ZacaTeamspaceOpenSQL, así sus valores no se guardan ni se sirven a todos) y
+# pages/copy_rows.go::copyRowsBatch (el origen tiene que seguir visible para quien duplicó).
+server/internal/databases/cells.go::copyPageValues	escritura: copia los valores de una fila de la base abierta a la plantilla nueva (CreateTemplate tras open()+childKind); no devuelve nada.
+server/internal/databases/cells.go::deleteValue	escritura: DELETE de un valor propio de la fila, desde UpdateValues (open()), properties (open()) o el import de Notion (sistema).
+server/internal/databases/cells.go::fillTitleKeys	sistema: job docs.cell_keys; escribe la clave de orden del título de la propia página, sin devolver nada.
+server/internal/databases/cells.go::fillValueKeys	sistema: job docs.cell_keys; recalcula las claves de orden de los valores propios de cada fila, sin usuario detrás.
+server/internal/databases/cells.go::insertStoredValues	escritura: WriteRowValues al duplicar o restaurar (tras PageInTx/open() del llamador); solo lee la config de las propiedades de la base destino.
+server/internal/databases/cells.go::keysReady	tras filtro: runQuery tras openQuery (open()); devuelve un booleano (si las claves de la base están al día).
+server/internal/databases/cells.go::replaceItems	escritura: reescribe los items (multi-select, personas, ficheros) de un valor propio de la fila tras open().
+server/internal/databases/computed_store.go::RunComputedValuesJob	sistema: job docs.computed_values; lista las bases con fórmulas o rollups para rellenarlas, sin usuario detrás.
+server/internal/databases/computed_store.go::StoreRowValues	escritura: pages.update y RestoreVersion la llaman tras PageInTx; lee workspace y padre de la propia fila para encolar su recálculo.
+server/internal/databases/computed_store.go::computedDatabase	sistema: workspace_id de una base para el job; nada llega a un usuario.
+server/internal/databases/computed_store.go::computedEntries	sin fuga: fingerprint, epoch y ready de las propiedades guardadas de la base (computedStateOf tras open(), y el job).
+server/internal/databases/computed_store.go::drainComputed	sistema: job; recalcula con actor = id de la base y solo fuentes de bases abiertas (computedTargets con ZacaTeamspaceOpenSQL), así que lo que escribe no trae nada de un teamspace privado.
+server/internal/databases/computed_store.go::fillComputed	sistema: job; igual que drainComputed: ids de filas y epoch de la base, cálculo con actor = base, solo fuentes abiertas.
+server/internal/databases/computed_store.go::lackingValue	sistema: job; mira si a una fila le falta el valor guardado.
+server/internal/databases/computed_store.go::markReady	sistema: job; marca la propiedad como lista cuando todas sus filas tienen valor.
+server/internal/databases/computed_store.go::pageStamps	sistema: job; version y updated_at de las filas para detectar cambios.
+server/internal/databases/computed_store.go::queueComputedIfNeeded	sin fuga: EXISTS para decidir si encola el job (TrashRows, botones y storeRowValues, todos tras open()).
+server/internal/databases/computed_store.go::readStored	tras filtro: fillAt tras open() de la base; sirve valores guardados solo de filas hijas de esa base y solo de propiedades cuyo almacenamiento sigue vigente (storages → relationSource exige target.open, que con el parche excluye las bases de teamspaces privados).
+server/internal/databases/computed_store.go::storeRowValues	escritura: insertRowInTx, UpdateValues, MoveRow y PressButton tras open(); calcula con actor = base y solo fuentes abiertas (ver drainComputed).
+server/internal/databases/computed_store.go::syncComputed	sistema: job; sincroniza page_computed_properties y page_computed_sources con el esquema de la base.
+server/internal/databases/computed_store.go::writeComputedValues	escritura: INSERT/UPDATE de page_computed_values e items desde el job y storeRowValues.
+server/internal/databases/databases.go::lowered	sin fuga: lo marcado son las constantes notTemplate e isTemplate, fragmentos ligados a pages.id que entran en consultas que la guardia revisa en su función.
+server/internal/databases/get.go::liveRowCount	tras filtro: COUNT de las filas vivas de la base ya abierta (GetWith, runQuery, AgentDatabase, todos tras open()).
+server/internal/databases/planner.go::aggregate	tras filtro: fragmento del plan SQL (sortKey) sobre items y personas de la propia fila de la base abierta.
+server/internal/databases/planner.go::itemsExist	tras filtro: fragmento del plan SQL (rule/calculation) sobre page_property_items de la propia fila; las relaciones nunca entran en SQL (reasonRelation).
+server/internal/databases/planner.go::many	tras filtro: fragmento del plan SQL sobre items de la propia fila (opciones o miembros).
+server/internal/databases/planner.go::sortKey	tras filtro: clave de orden en SQL de la propia fila; relación = NULL, rollup o fórmula solo si están guardados (y guardado = solo bases abiertas).
+server/internal/databases/planner.go::words	tras filtro: búsqueda en page_search de las filas de la base abierta (pages.id IN … dentro de from); excluye relación, rollup y fórmula.
+server/internal/databases/positions.go::PlaceRows	escritura: solo la llama Renumber; lee id y posición de los hijos de la base para colocar los ids que le pasan.
+server/internal/databases/positions.go::placeRow	tras filtro: insertRowInTx y MoveRow tras open(); posición de la fila del actor entre las de la base.
+server/internal/databases/positions.go::read	tras filtro: ventana de posiciones de la base abierta (placeRow, rowSlots desde TrashRows/AgentTrashRows tras open()); el ámbito «teamspace_id IS NULL AND owner_id = $4» es el espacio personal del propio actor.
+server/internal/databases/relations.go::copyLinks	escritura: INSERT de los page_relations de las filas copiadas (WriteRowValues y CopyDatabaseData) con los ids de los originales; la copia vive en el mismo espacio que el origen.
+server/internal/databases/rows.go::RowPlacesAfter	tras filtro: ids y posiciones de las filas de una base (PreviewFormula y exportOne tras open(); el job de copia, sistema con el origen comprobado en copyRowsBatch).
+server/internal/databases/search.go::refreshSearchTextBatch	sistema: job docs.search_text; recalcula property_text con valores propios de cada fila (sin relación, rollup, fórmula ni persona).
+server/internal/databases/sql_query.go::from	tras filtro: FROM de toda consulta del motor SQL: filas vivas hijas de la base abierta (openQuery → open()) con sus propios valores y los guardados (solo de bases abiertas).
+server/internal/databases/sql_query.go::readFacts	tras filtro: MIN/MAX de fechas y máximo de personas por fila de la base abierta, solo para elegir plan; no devuelve datos.
+server/internal/databases/unique_id.go::nextUniqueNumber	sin fuga: MAX del unique_id de una propiedad de la base ya abierta (insertRowInTx, propiedades, CarryRowValues, RenumberCopy, ImportCSV).
+server/internal/pages/copy_rows.go::copyBatch	sistema: job docs.copy_rows tras copyRowsBatch (origen visible para quien duplicó); copia filas hijas del origen a la copia, que vive en el mismo espacio.
+server/internal/pages/copy_rows.go::existing	sin fuga: solo dice qué ids derivados de la copia ya existen (booleanos internos del job).
+server/internal/pages/copy_rows.go::largeDatabases	tras filtro: Duplicate tras PageInTx; recorre el subárbol de la raíz visible (mismo espacio por triggers) y devuelve ids y recuentos para encolar el job.
+server/internal/pages/copy_rows.go::linkedRows	sin fuga: solo filas con parent_id = la base origen (otras filas de la misma base citadas en el lote), para reescribir enlaces; mapa interno id → copia.
+server/internal/pages/copy_rows.go::subtreeWithoutRows	tras filtro: Duplicate tras PageInTx; LiveSubtree sin las filas de las bases grandes, mismo espacio que la raíz.
+server/internal/pages/helpers.go::Renumber	escritura: lee el kind del padre y reescribe posiciones de ids que ya vienen filtrados (siblingIDs tras PageInTx/resolveSpace, Duplicate, insert, OrderChildren, move, trash, Restore, import, restauración).
+server/internal/pages/helpers.go::positionOf	tras filtro: posición de la página que el propio actor acaba de crear, duplicar o mover (tras PageInTx/resolveSpace).

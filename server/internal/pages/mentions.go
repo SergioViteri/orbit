@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"github.com/coollabsio/orbit/server/internal/access"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -136,6 +137,11 @@ func NotifyNewMentions(ctx context.Context, tx *sql.Tx, pageID id.ID, before, af
 		recipient := mention.UserID.String()
 		// A private page is its owner's alone.
 		if ownerID != nil && *ownerID != recipient {
+			continue
+		}
+		if seen, err := access.ZacaUserSeesPage(ctx, tx, pageID, mention.UserID); err != nil {
+			return nil, err
+		} else if !seen {
 			continue
 		}
 		var allowed db.Flag

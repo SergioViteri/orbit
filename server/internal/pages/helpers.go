@@ -7,6 +7,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"github.com/coollabsio/orbit/server/internal/access"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -128,7 +129,7 @@ func resolveSpace(ctx context.Context, tx *sql.Tx, workspaceID, actorID id.ID, p
 		return PrivateSpace(actorID), nil
 	}
 	if request.TeamspaceID != nil {
-		exists, err := teamspaces.Exists(ctx, tx, workspaceID, *request.TeamspaceID)
+		exists, err := access.ZacaTeamspaceUsable(ctx, tx, workspaceID, *request.TeamspaceID, actorID)
 		if err != nil {
 			return Space{}, err
 		}

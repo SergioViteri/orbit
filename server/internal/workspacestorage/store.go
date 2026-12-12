@@ -74,12 +74,12 @@ const (
 
 // largestFileUses is every use of the largest blobs of workspace $1, largest blob first. Names in private places
 // are NULL.
-const largestFileUses = "SELECT b.id AS blob_id, b.byte_size, u.kind, u.file_name, u.title " +
+var largestFileUses = "SELECT b.id AS blob_id, b.byte_size, u.kind, u.file_name, u.title " +
 	"FROM attachment_blobs b LEFT JOIN ( " +
 	"SELECT r.blob_id, 'task' AS kind, r.display_name AS file_name, t.title AS title " +
 	"FROM attachment_references r JOIN tasks t ON t.id = r.task_id WHERE r.workspace_id = $1 " +
-	"UNION ALL SELECT f.blob_id, CASE WHEN p.owner_id IS NULL THEN 'page' ELSE 'private' END, " +
-	"CASE WHEN p.owner_id IS NULL THEN f.file_name END, CASE WHEN p.owner_id IS NULL THEN p.title END " +
+	"UNION ALL SELECT f.blob_id, CASE WHEN " + access.ZacaPageInOpenPlaceSQL("p", "$4") + " THEN 'page' ELSE 'private' END, " +
+	"CASE WHEN " + access.ZacaPageInOpenPlaceSQL("p", "$4") + " THEN f.file_name END, CASE WHEN " + access.ZacaPageInOpenPlaceSQL("p", "$4") + " THEN p.title END " +
 	"FROM page_files f JOIN pages p ON p.id = f.page_id WHERE f.workspace_id = $1 " +
 	"UNION ALL SELECT f.blob_id, CASE WHEN c.kind = 'public' THEN 'channel' ELSE 'private' END, " +
 	"CASE WHEN c.kind = 'public' THEN f.file_name END, CASE WHEN c.kind = 'public' THEN c.name END " +
@@ -136,7 +136,7 @@ func (s *Store) Storage(ctx context.Context, workspaceID, actorID id.ID, fileLim
 		storage.QuotaBytes = &limit
 	}
 	if actor.Can(policy.WorkspaceUpdate) {
-		if storage.LargestFiles, err = s.largestFiles(ctx, workspaceID, min(fileLimit, MaxLargestFiles), fileOffset); err != nil {
+		if storage.LargestFiles, err = s.largestFiles(ctx, workspaceID, actorID, min(fileLimit, MaxLargestFiles), fileOffset); err != nil {
 			return Storage{}, err
 		}
 		storage.FileCount = unsigned(count)
@@ -144,8 +144,8 @@ func (s *Store) Storage(ctx context.Context, workspaceID, actorID id.ID, fileLim
 	return storage, nil
 }
 
-func (s *Store) largestFiles(ctx context.Context, workspaceID id.ID, limit, offset uint32) ([]StorageFile, error) {
-	rows, err := s.db.Pool().QueryContext(ctx, largestFileUses, workspaceID, int64(limit), int64(offset))
+func (s *Store) largestFiles(ctx context.Context, workspaceID, actorID id.ID, limit, offset uint32) ([]StorageFile, error) {
+	rows, err := s.db.Pool().QueryContext(ctx, largestFileUses, workspaceID, int64(limit), int64(offset), actorID)
 	if err != nil {
 		return nil, err
 	}
