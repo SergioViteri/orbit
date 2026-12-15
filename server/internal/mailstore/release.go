@@ -347,6 +347,7 @@ func releaseLoadParent(ctx context.Context, tx *sql.Tx, messageID id.ID) (*relea
 	if json.Unmarshal([]byte(references), &parent.references) != nil {
 		parent.references = nil
 	}
+	repairParentIDs(&parent, messageID)
 	for _, person := range people(to) {
 		parent.to = append(parent.to, person.Address)
 	}
