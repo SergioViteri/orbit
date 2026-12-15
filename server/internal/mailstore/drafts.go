@@ -616,6 +616,9 @@ func (s *Store) CreateDraft(ctx context.Context, membershipID, workspaceID id.ID
 		if err != nil {
 			return Draft{}, false, err
 		}
+		if zacaDraftOfOtherMessage(current, new.ParentMessageID) {
+			return Draft{}, false, Conflict("draft_other_message")
+		}
 		if current.Mode == new.Mode {
 			return current, false, nil
 		}

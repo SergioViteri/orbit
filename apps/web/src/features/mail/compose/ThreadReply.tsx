@@ -21,12 +21,14 @@ import { problemText, sendingOutboundId } from '../mailLib'
 import { useComposerDock } from './useComposerDock'
 import { draftText, recipientSummary } from './composeLib'
 import { endPendingSend } from './undoSend'
+import { isOtherMessageDraft, OTHER_MESSAGE_DRAFT } from '@/features/mail/zaca/otherMessageDraft'
 
-export type ReplyMode = 'reply' | 'reply_all' | 'forward'
+export type ReplyMode = 'reply' | 'reply_all' | 'forward' | 'forward_attached'
 
 export interface ThreadReplyHandle {
-  /** R / A / F: opens the reply (or the thread's draft, wherever it is) and puts the focus in it. */
-  reply: (mode: ReplyMode) => void
+  /** R / A / F: opens the reply (or the thread's draft, wherever it is) and puts the focus in it. With `messageId`
+   * (the menu of one message), the reply answers that message. */
+  reply: (mode: ReplyMode, messageId?: string) => void
 }
 
 interface ThreadReplyProps {
@@ -59,12 +61,12 @@ export function ThreadReply({ threadId, last, ref }: ThreadReplyProps) {
   const savedInDock = saved !== undefined && dock.windows.some((entry) => entry.draftId === saved.id)
 
   /** R / A / F and Continue: one draft per thread, so the server answers with the existing one when there is one. */
-  const start = (mode: string, click: boolean) => {
+  const start = (mode: string, click: boolean, messageId?: string) => {
     if (create.isPending) return
     // a tap on a phone: the text field opens after the server answers, too late for iOS to show the keyboard
     if (click) holdKeyboard()
     create.mutate(
-      { mode, thread_id: threadId },
+      { mode, thread_id: threadId, parent_message_id: messageId },
       {
         onSuccess: (draft) => {
           setSending(null)
@@ -75,8 +77,9 @@ export function ThreadReply({ threadId, last, ref }: ThreadReplyProps) {
           if (held) {
             setSending({ id: held, since: Date.now() })
             void queryClient.invalidateQueries({ queryKey: mailKeys.outboundAll(workspaceId) })
-          }
-          else toast.error(problemText(error, 'The reply could not be started.'))
+          } else if (isOtherMessageDraft(error)) {
+            toast.error(OTHER_MESSAGE_DRAFT, saved ? { action: { label: 'Open draft', onClick: () => store.open(saved.id, { animate: true }) } } : undefined)
+          } else toast.error(problemText(error, 'The reply could not be started.'))
         },
       },
     )
@@ -106,7 +109,7 @@ export function ThreadReply({ threadId, last, ref }: ThreadReplyProps) {
     })
   }
 
-  useImperativeHandle(ref, () => ({ reply: (mode) => start(mode, false) }))
+  useImperativeHandle(ref, () => ({ reply: (mode, messageId) => start(mode, messageId !== undefined, messageId) }))
 
   const replyAll = last ? last.to.length + last.cc.length > 1 : false
 
