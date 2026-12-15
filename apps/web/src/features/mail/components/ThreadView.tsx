@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode, type Ref } from 'react'
+import { useEffect, useRef, useState, type ReactNode, type RefObject } from 'react'
 import { Archive, ArrowLeft, DirectInbox, More, ShieldCross, Sms as Mail, Star, Tag, Trash, Undo } from 'reicon-react'
 import { Link } from 'react-router'
 import { cn } from 'cn'
@@ -109,8 +109,8 @@ interface ThreadViewProps {
   actions: ThreadActions
   labelMenuOpen: boolean
   onLabelMenuOpenChange: (open: boolean) => void
-  /** R / A / F act on the reply at the end of the thread. */
-  replyRef?: Ref<ThreadReplyHandle>
+  /** R / A / F act on the reply at the end of the thread, and so does the menu of each message. */
+  replyRef?: RefObject<ThreadReplyHandle | null>
 }
 
 function HeaderButton({ label, command, onClick, children, pressed }: { label: string; command?: CommandId; onClick: () => void; children: ReactNode; pressed?: boolean }) {
@@ -367,6 +367,7 @@ export function ThreadView({ detail, status, onRetry, labels, labelsById, canMan
                 avatarOf={avatarOf}
                 onToggle={() => setExpanded((previous) => ({ ...previous, [message.id]: !open }))}
                 onPrint={() => printPage(subject)}
+                onReply={(mode) => replyRef?.current?.reply(mode, message.id)}
               />
             )
           })}

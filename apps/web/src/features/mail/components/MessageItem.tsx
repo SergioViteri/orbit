@@ -20,6 +20,8 @@ import { DeliveryStatus } from './DeliveryStatus'
 import { FileLinks } from './FileLinks'
 import { MailHtmlFrame } from './MailHtmlFrame'
 import { SafetyBanner } from './SafetyBanner'
+import { MessageReplyItems } from '@/features/mail/zaca/MessageReplyItems'
+import type { ReplyMode } from '@/features/mail/compose/ThreadReply'
 import type { AvatarOf } from './useMailAvatar'
 
 interface MessageItemProps {
@@ -29,6 +31,8 @@ interface MessageItemProps {
   avatarOf: AvatarOf
   onToggle: () => void
   onPrint: () => void
+  /** Reply, Reply all, Forward or Forward as attachment of this message. */
+  onReply: (mode: ReplyMode) => void
 }
 
 const people = (list: MailPerson[]) => list.map((person) => (person.name ? `${person.name} <${person.address}>` : person.address)).join(', ')
@@ -65,7 +69,7 @@ function OriginalMessage({ messageId, onClose }: { messageId: string; onClose: (
 }
 
 /** One message of a thread: a header that expands it, then the warnings, the body and the attachments. */
-export function MessageItem({ threadId, message, expanded, avatarOf, onToggle, onPrint }: MessageItemProps) {
+export function MessageItem({ threadId, message, expanded, avatarOf, onToggle, onPrint, onReply }: MessageItemProps) {
   const { workspace } = useWorkspace()
   const [imagesLoaded, setImagesLoaded] = useState(false)
   const [originalOpen, setOriginalOpen] = useState(false)
@@ -129,6 +133,7 @@ export function MessageItem({ threadId, message, expanded, avatarOf, onToggle, o
             </DropdownMenuTrigger>
           </Tip>
           <DropdownMenuContent align="end" className="w-auto min-w-40">
+            <MessageReplyItems message={message} onReply={onReply} />
             <DropdownMenuItem onClick={() => setOriginalOpen(true)}>
               <Code />
               Show original
