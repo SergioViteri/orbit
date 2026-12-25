@@ -768,7 +768,8 @@ func (s *Service) buildVocabulary(workspaceID id.ID) *searchtext.Vocabulary {
 	sources := []string{
 		"SELECT tasks.title AS text FROM tasks JOIN projects ON projects.id = tasks.project_id " +
 			"WHERE tasks.workspace_id = $1 AND tasks.deleted_at IS NULL AND projects.deleted_at IS NULL AND projects.private = 0",
-		"SELECT title AS text FROM pages WHERE workspace_id = $1 AND deleted_at IS NULL AND teamspace_id IS NOT NULL",
+		"SELECT title AS text FROM pages WHERE workspace_id = $1 AND deleted_at IS NULL AND teamspace_id IS NOT NULL " +
+			"AND " + access.ZacaTeamspaceOpenSQL("pages.teamspace_id"), // Zacatrus 0002: not private teamspaces
 		"SELECT name AS text FROM projects WHERE workspace_id = $1 AND deleted_at IS NULL AND private = 0",
 		"SELECT name || ' ' || topic AS text FROM chat_conversations WHERE workspace_id = $1 AND kind = 'public'",
 		"SELECT users.display_name AS text FROM memberships JOIN users ON users.id = memberships.user_id " +
